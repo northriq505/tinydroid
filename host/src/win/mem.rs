@@ -53,7 +53,7 @@ static LO: AtomicUsize = AtomicUsize::new(0);
 static TOP: AtomicUsize = AtomicUsize::new(0);
 /// Its address, and how many of its pages have been used
 pub fn arena() -> (usize, usize) {
-    if LO.load(Ordering::Relaxed) == 0 { let p = unsafe { VirtualAlloc(0, ARENA, RESERVE | 0x10_0000, 1) }; // MEM_TOP_DOWN, as the heap: low address space is left for the guest if p != 0 { PLACE.lock().unwrap().top = p; LO.store(p, Ordering::Relaxed); TOP.store(p, Ordering::Relaxed); } }
+    if LO.load(Ordering::Relaxed) == 0 { let p = unsafe { VirtualAlloc(0, ARENA, RESERVE | 0x10_0000, 1) }; if p != 0 { PLACE.lock().unwrap().top = p; LO.store(p, Ordering::Relaxed); TOP.store(p, Ordering::Relaxed); } }
     let l = LO.load(Ordering::Relaxed);
     (l, (TOP.load(Ordering::Relaxed) - l) / PAGE)
 }

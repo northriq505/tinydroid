@@ -12,7 +12,7 @@ struct Core;
 unsafe impl dlmalloc::Allocator for Core {
     fn alloc(&self, n: usize) -> (*mut u8, usize, u32) {
         unsafe {
-            if LO.load(Ordering::Relaxed) == 0 { let p = VirtualAlloc(0, SPACE, 0x2000 | 0x10_0000, 1); // MEM_TOP_DOWN: the low gigabytes stay free for a guest that reserves its own 32-bit address space if p == 0 { return (std::ptr::null_mut(), 0, 0); } LO.store(p, Ordering::Relaxed); END.store(p, Ordering::Relaxed); }
+            if LO.load(Ordering::Relaxed) == 0 { let p = VirtualAlloc(0, SPACE, 0x2000 | 0x10_0000, 1); if p == 0 { return (std::ptr::null_mut(), 0, 0); } LO.store(p, Ordering::Relaxed); END.store(p, Ordering::Relaxed); }
             let p = END.load(Ordering::Relaxed);
             if p + n > LO.load(Ordering::Relaxed) + SPACE || VirtualAlloc(p, n, 0x1000, 4) == 0 { return (std::ptr::null_mut(), 0, 0); }
             END.store(p + n, Ordering::Relaxed);
