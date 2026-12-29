@@ -1,0 +1,54 @@
+# northriq505 fork only: test the seccomp patch and build the Windows package as an artifact,
+# so it can be tried on a real machine before anything is proposed upstream.
+name: seccomp
+on:
+  push: { branches: [seccomp] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "seccomp-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: seccomp-core-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: seccomp-core-${{ hashFiles('Cargo.lock') }}-
+      - run: cargo test --profile quick -p tinydroid-core --lib seccomp
+
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq clang lld openjdk-17-jdk-headless e2fsprogs zip
+      - run: rustup target add x86_64-pc-windows-gnu && pip install --quiet --require-hashes -r tools/dev/zig.txt
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: android
+        with:
+          path: |
+            image
+            ~/tinydroid-tools
+          key: android-${{ hashFiles('tools/mkimage.py', 'tools/dev/sysroot.py', 'tools/dev/setup.sh', 'tools/dev/fdroid.sh', 'tools/start.used') }}
+      - if: steps.android.outputs.cache-hit != 'true'
+        run: bash tools/dev/setup.sh -y
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: seccomp-win-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: seccomp-win-${{ hashFiles('Cargo.lock') }}-
+      - run: bash tools/dev/java.sh
+      - run: mkdir -p out && bash tools/dist-win.sh image out/tinydroid-seccomp.zip && ls -la out && sha256sum out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinydroid-seccomp-windows
+          path: out/*
+          if-no-files-found: error
