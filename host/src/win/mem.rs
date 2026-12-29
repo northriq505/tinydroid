@@ -241,7 +241,10 @@ fn map(a: u64, n: usize, p: i32, flags: i32, file: Option<(H, u64)>, off: u64, p
         for (k, m) in t.carve(a, a + n) { t.drop_pages(k, &m); t.hold(m.src, -1); }
         a
     } else if let Some(b) = if place && !fixed { find(n) } else { None } { b } else {
-        let want = if fixed { a & !(GRAIN - 1) } else { 0 };
+        // a reservation too big for the arena that names where it wants to lie (a translator reserving
+        // the address space of a 32-bit guest): the address is the point, so it is asked for exactly
+        let hint = !fixed && a != 0 && a & (GRAIN - 1) == 0 && n > ARENA;
+        let want = if fixed || hint { a & !(GRAIN - 1) } else { 0 };
         let len = if fixed { a + n - want } else { n };
         let b = unsafe { VirtualAlloc(want, len, RESERVE, 1) };
         if b == 0 { return Err(if fixed { 17 } else { 12 }); }
