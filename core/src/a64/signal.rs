@@ -145,6 +145,21 @@ pub fn wait(vm: &mut Vm, c: &mut Ctx, set: u64, info: u64, end: u64) -> NRes {
     vm.t().wake_at = end;
     Err(Trap::Block(Wait::Sleep))
 }
+/// A system call that a seccomp filter has trapped: SIGSYS, with the call in the frame, so
+/// the handler can do the call itself and leave its answer in x0 (seccomp.rs). False: nobody
+/// hears it, or it is held back or ignored, and then Linux ends the process instead.
+pub fn syscall_trap(vm: &mut Vm, c: &mut Ctx, nr: u64, at: u64, data: u32) -> bool {
+    const SIGSYS: u32 = 31;
+    if c.sigmask >> (SIGSYS - 1) & 1 != 0 { return false; }
+    let Some(h) = handler(vm, SIGSYS) else { return false };
+    // SYS_SECCOMP, and in siginfo where the call was, which call, and for which processor
+    if !push(vm, c, SIGSYS, h, 1, at) { return false; }
+    let sp = c.cpu.sp;
+    w32(sp + 4, data);
+    w32(sp + 24, nr as u32);
+    w32(sp + 28, 0xc000_00b7);
+    true
+}
 /// The handler runs next. False if there is no room for that.
 fn push(vm: &mut Vm, c: &mut Ctx, sig: u32, h: [u64; 4], code: i32, addr: u64) -> bool {
     let flags = h[1];

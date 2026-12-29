@@ -328,8 +328,9 @@ pub fn halt() {
     let t = std::time::Instant::now();
     while RUN.load(SeqCst) > 0 && t.elapsed().as_millis() < 500 { std::thread::yield_now(); }
 }
-/// May this thread go on elsewhere? Not the one of the windows, and none that draws or stands in for another one.
-fn may(vm: &Vm, t: &Thread, c: &Ctx) -> bool { t.id != vm.main_tid && !c.tied && c.deputy == 0 && c.of == 0 && c.held.is_empty() && c.sigpend == 0 && !t.held && !t.dying }
+/// May this thread go on elsewhere? Not the one of the windows, none that draws or stands in for another one,
+/// and none of a process with a seccomp filter: its SIGSYS handler may wait, which only the first hand may do.
+fn may(vm: &Vm, t: &Thread, c: &Ctx) -> bool { t.id != vm.main_tid && !c.tied && c.deputy == 0 && c.of == 0 && c.held.is_empty() && c.sigpend == 0 && !t.held && !t.dying && vm.ext.native.seccomp.is_empty() }
 /// The thread that runs on the first hand computes. Somebody else goes on with it, and this one has time for what only it can do. False: it stays.
 pub fn send(vm: &mut Vm, c: &mut Ctx) -> bool {
     let t = vm.t();

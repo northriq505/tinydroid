@@ -84,6 +84,7 @@ pub fn fork(vm: &mut Vm, c: &mut Ctx, a: &[u64; 6]) -> NRes {
     }
     let (cpu, mask, late, alt) = (c.cpu.clone(), c.sigmask, c.sigpend, c.altstack);
     let (cwd, sigs, ends, fds) = (vm.proc().cwd.clone(), vm.proc().sigs.clone(), vm.proc().ends.clone(), vm.ext.files.fds.clone());
+    let (seccomp, no_new_privs) = (vm.proc().seccomp.clone(), vm.proc().no_new_privs);
     let pid = exec::number(vm);
     let word = if a[0] & 0x100_0000 != 0 && a[4] != 0 { let w = r32(a[4]); w32(a[4], pid); Some(w) } else { None };
     if a[1] != 0 { c.cpu.sp = a[1]; }
@@ -93,7 +94,7 @@ pub fn fork(vm: &mut Vm, c: &mut Ctx, a: &[u64; 6]) -> NRes {
     // whatever it had open and nobody else has ends with it
     for f in std::mem::replace(&mut vm.ext.files.fds, fds).into_iter().flatten() { vm.ext.files.end(f, false); }
     vm.ext.files.stirred = true;
-    (vm.proc().cwd, vm.proc().sigs, vm.proc().ends) = (cwd, sigs, ends);
+    (vm.proc().cwd, vm.proc().sigs, vm.proc().ends, vm.proc().seccomp, vm.proc().no_new_privs) = (cwd, sigs, ends, seccomp, no_new_privs);
     (c.cpu, c.sigmask, c.sigpend, c.altstack, c.pend) = (cpu, mask, late, alt, Pend::None);
     if let Some(w) = word { w32(a[4], w); }
     for (at, was) in vars { let now = copy(at, was.len() as u64); for (i, (a, b)) in was.chunks(8).zip(now.chunks(8)).enumerate() { if a != b { back(at + i as u64 * 8, a); } } }
@@ -186,6 +187,8 @@ pub struct Task {
     /// When it goes on by itself, how much had happened when it began to wait (or NOW), and whether what happens to files is no news for it
     wake: u64, seen: u64, waits: bool,
     cwd: String, sigs: HashMap<u32, [u64; 4]>, fds: Vec<Option<Fd>>, ends: BTreeSet<i32>, areas: Areas,
+    /// the seccomp filters it has installed, and no_new_privs (seccomp.rs)
+    seccomp: Vec<super::seccomp::Filter>, no_new_privs: bool,
     /// Its memory: from where to where, with which rights, and the pages that have something in them
     live: Vec<(u64, u64, i32)>, at: Vec<u64>, was: Vec<u8>,
 }
@@ -309,7 +312,7 @@ fn keep(vm: &mut Vm, c: &Ctx) -> Option<Box<Task>> {
     for (i, ..) in &more { let t = vm.thread(*i); (t.held, t.wait, t.wake_at) = (true, Wait::Never, u64::MAX); }
     let (seen, fds) = (vm.ext.files.news, vm.ext.files.fds.clone());
     let (wake, waits) = (more.iter().fold(wait.1, |w, x| w.min(x.2.1)), deaf(c) && more.iter().all(|x| deaf(&x.1)));
-    Some(Box::new(Task { who: p.who, cpu: c.cpu.clone(), pend: c.pend, held: c.held.clone(), mask: c.sigmask, old: c.oldmask, late: c.sigpend, alt: c.altstack, wait, more, wake, seen, waits, cwd: p.cwd.clone(), sigs: p.sigs.clone(), fds, ends: p.ends.clone(), areas: p.areas.clone(), live, at, was }))
+    Some(Box::new(Task { who: p.who, cpu: c.cpu.clone(), pend: c.pend, held: c.held.clone(), mask: c.sigmask, old: c.oldmask, late: c.sigpend, alt: c.altstack, wait, more, wake, seen, waits, cwd: p.cwd.clone(), sigs: p.sigs.clone(), fds, ends: p.ends.clone(), areas: p.areas.clone(), seccomp: p.seccomp.clone(), no_new_privs: p.no_new_privs, live, at, was }))
 }
 /// This one is here again. What the one before had mapped
 fn resume(vm: &mut Vm, c: &mut Ctx, q: Task) -> Areas {
@@ -337,7 +340,7 @@ fn resume(vm: &mut Vm, c: &mut Ctx, q: Task) -> Areas {
         if open && prot & 2 == 0 { vm.ext.files.fs.mprotect(f, (t - f) as usize, prot); }
     }
     for (f, t) in new { super::jit::invalidate(f, t - f); }
-    (p.who, p.cwd, p.sigs, p.ends) = (Who { since: vm.host.now(), ..q.who }, q.cwd, q.sigs, q.ends);
+    (p.who, p.cwd, p.sigs, p.ends, p.seccomp, p.no_new_privs) = (Who { since: vm.host.now(), ..q.who }, q.cwd, q.sigs, q.ends, q.seccomp, q.no_new_privs);
     (c.cpu, c.pend, c.held, c.sigmask, c.oldmask, c.sigpend, c.altstack) = (q.cpu, q.pend, q.held, q.mask, q.old, q.late, q.alt);
     // whoever waits for a word in memory goes on with that, and everybody else asks once more for what he wants
     let mut wakes = |i: u32, c: &Ctx, was: (Wait, u64)| { let (t, hit) = (vm.thread(i), c.sigpend & !c.sigmask != 0); t.held = false; t.signaled |= hit; (t.wait, t.wake_at) = if c.pend == Pend::Futex(false) && !hit { was } else { (Wait::None, u64::MAX) }; };

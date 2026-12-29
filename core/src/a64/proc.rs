@@ -47,6 +47,8 @@ pub struct Proc {
     pub ready: bool,
     pub scs: bool, /* where a thread's shadow stack got less room than it asked for */ short: std::collections::HashSet<u64>, pub tls: (u8, u32), /* the JNIEnv of the main thread, the table of functions that all begin with, and those of threads that are over */ pub env: u64, pub table: u64, pub envs: Vec<u64>, pub jvm: u64, pub ret: u64, pub park: u64,
     pub sigs: HashMap<u32, [u64; 4]>, pub sigret: u64, pub linker: (u64, u64),
+    /// seccomp filters that this process has installed, and whether it has given up new privileges (seccomp.rs)
+    pub seccomp: Vec<super::seccomp::Filter>, pub no_new_privs: bool,
     pub brk: u64,
     pub libs: Vec<(String, u64, u16)>, // opened libraries, where they are, and whose (realm.rs)
     pub near: Vec<(u64, u16)>, // those that came with them
@@ -547,10 +549,13 @@ fn go(vm: &mut Vm, budget: u32, nudged: bool) -> NRes {
                 // the kernel believes nothing: an address where nothing is gives an error and no signal. Whoever looks for the way
                 // through the stack of a thread that fell asks for many of them
                 let from = if told.on { ticks() } else { 0 };
+                let at = c.cpu.pc;
                 let r = kernel(vm, c, nr, a);
                 if told.on { told.add(ledger::KERNEL, from); }
                 match r {
-                    Ok(v) => { if vm.trace & T_SVC != 0 { let n = c.tid; vm.log(3, "svc", &format!("[{n}] {nr}({:x}, {:x}, {:x}, {:x}) = {:x}", a[0], a[1], a[2], a[3], v)); } if nr != 139 { c.pend = Pend::None; } if !p.exe.is_empty() { super::child::note(p, nr, &a, v); } c.cpu.w(0, v); if vm.next != 0 { if end != u64::MAX && nr == 98 { crate::hands::short(vm, c, begun); } return Err(Trap::Yield); } }
+                    // a seccomp trap leaves the processor in the SIGSYS handler, not behind the
+                    // call: nothing was opened yet, so there is no descriptor to note (seccomp.rs)
+                    Ok(v) => { if vm.trace & T_SVC != 0 { let n = c.tid; vm.log(3, "svc", &format!("[{n}] {nr}({:x}, {:x}, {:x}, {:x}) = {:x}", a[0], a[1], a[2], a[3], v)); } if nr != 139 { c.pend = Pend::None; } if !p.exe.is_empty() && c.cpu.pc == at { super::child::note(p, nr, &a, v); } c.cpu.w(0, v); if vm.next != 0 { if end != u64::MAX && nr == 98 { crate::hands::short(vm, c, begun); } return Err(Trap::Yield); } }
                     // a signal that came before it began to wait ends that, too
                     Err(t) => { if let Trap::Block(_) | Trap::Yield = t { c.cpu.pc -= 4; if c.sigpend & !c.sigmask != 0 && c.pend != Pend::Futex(true) { continue; } } if end != u64::MAX && nr == 98 { crate::hands::short(vm, c, begun); } return Err(t); }
                 }
@@ -614,6 +619,22 @@ fn go(vm: &mut Vm, budget: u32, nudged: bool) -> NRes {
 }
 /// One call of the kernel
 pub(crate) fn kernel(vm: &mut Vm, c: &mut Ctx, nr: u64, a: [u64; 6]) -> NRes {
+    // A seccomp filter sees the call first. The processor stands behind the svc instruction,
+    // so the call itself is four bytes back. A trap puts the SIGSYS handler in charge: the
+    // registers it finds are the call's, and what it leaves in x0 is the call's answer, so
+    // from here the call looks answered with the signal number that x0 already holds.
+    if let Some(said) = super::seccomp::decide(&vm.proc().seccomp, nr, c.cpu.pc - 4, &a) {
+        match said {
+            super::seccomp::Said::Allow => {}
+            super::seccomp::Said::Errno(e) => return Ok((-(e as i64)) as u64),
+            super::seccomp::Said::Trap(data) => {
+                if super::signal::syscall_trap(vm, c, nr, c.cpu.pc - 4, data) { return Ok(31); }
+                vm.proc().fell = 31;
+                return Err(Trap::Exit(128 + 31));
+            }
+            super::seccomp::Said::Kill => { vm.proc().fell = 31; return Err(Trap::Exit(128 + 31)); }
+        }
+    }
     let r = if reach(nr, &a) { super::trap::catch(|| syscall(vm, c, nr, a)).unwrap_or_else(|| { let s = super::trap::said(); if !s.is_empty() { vm.log(6, "native", &format!("syscall {nr}: {s}")); } Ok(-14i64 as u64) }) } else { Ok(-14i64 as u64) };
     // whoever writes to a pipe that nobody reads hears that, and a program that has not said what is to be done then ends. (An app gets the error alone: it holds this signal back)
     if matches!(r, Ok(x) if x as i64 == -32) && !vm.proc().exe.is_empty() && match nr { 64 | 66 | 71 | 76 => true, 206 => a[3] & 0x4000 == 0, 211 => a[2] & 0x4000 == 0, _ => false } { super::signal::send(vm, c.tid, c.tid, 13); }
@@ -1479,7 +1500,15 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         163 => { rlimit(a[0], a[1]); 0 } 261 => { if a[3] != 0 { rlimit(a[1], a[3]); } 0 }
         165 => { sl(a[1], 144).fill(0); 0 }
         153 => { sl(a[0], 32).fill(0); (vm.host.now() / 10_000_000) as i64 }
-        167 => match a[0] { 15 => { let n = unsafe { cstr(a[1]) }; vm.t().name = n.clone(); c.name = n; 0 } 16 => { let n = c.name.clone(); let b = sl(a[1], 16); b.fill(0); let k = n.len().min(15); b[..k].copy_from_slice(&n.as_bytes()[..k]); 0 } 3 => 1, 21 => 0, /* marks in the top byte of an address: all of it counts here */ 55 | 56 => -22, _ => 0 },
+        167 => match a[0] { 15 => { let n = unsafe { cstr(a[1]) }; vm.t().name = n.clone(); c.name = n; 0 } 16 => { let n = c.name.clone(); let b = sl(a[1], 16); b.fill(0); let k = n.len().min(15); b[..k].copy_from_slice(&n.as_bytes()[..k]); 0 } 3 => 1,
+            // PR_GET_SECCOMP, PR_SET_SECCOMP (filter mode only), PR_SET/GET_NO_NEW_PRIVS: these
+            // used to be answered with success and nothing behind it, which is worse than an
+            // error, because a program then believes its filter is in force (seccomp.rs)
+            21 => if vm.proc().seccomp.is_empty() { 0 } else { 2 },
+            22 => if a[1] == 2 { super::seccomp::install(vm, a[2]) } else { -22 },
+            38 => if a[1] == 1 && a[2] == 0 && a[3] == 0 && a[4] == 0 { vm.proc().no_new_privs = true; 0 } else { -22 },
+            39 => vm.proc().no_new_privs as i64,
+            55 | 56 => -22, /* marks in the top byte of an address: all of it counts here */ _ => 0 },
         179 => { sl(a[0], 112).fill(0); w64(a[0], vm.host.now() / 1_000_000_000); let t = vm.ext.fw.ram_mb as u64 * (1 << 20); w64(a[0] + 32, t); w64(a[0] + 40, t / 2); unsafe { *((a[0] + 80) as usize as *mut u16) = 100; } w32(a[0] + 104, 1); 0 }
         214 => 0,
         278 => { vm.host.random(sl(a[0], a[1])); a[1] as i64 }
@@ -1570,7 +1599,8 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         super::signal::FALL..=1064 => { let sig = (nr - super::signal::FALL) as i32; if super::child::lone(vm) || super::child::others(vm) { return super::child::exit(vm, c, Some(-sig)); } vm.proc().fell = sig; return Err(Trap::Exit(128 + sig)); }
         221 if !vm.proc().exe.is_empty() => return super::child::turn(vm, c, &a),
         260 => return super::child::wait4(vm, c, &a), 95 => return super::child::waitid(vm, c, &a), 37 => -1, 291 => ENOSYS, 281 | 221 => -13,
-        45 => { let p = path_at(vm, -100, a[0]); match soon!(open_path(vm, &p, 1, 0)) { Ok(f) => { let r = syscall(vm, c, 46, [f as u64, a[1], 0, 0, 0, 0]); let _ = close(vm, f); return r; } Err(x) => -(x as i64) } } 157 => 4321, 241 => ENOSYS, 277 => -22, 434..=450 => ENOSYS,
+        277 => super::seccomp::syscall(vm, &a),
+        45 => { let p = path_at(vm, -100, a[0]); match soon!(open_path(vm, &p, 1, 0)) { Ok(f) => { let r = syscall(vm, c, 46, [f as u64, a[1], 0, 0, 0, 0]); let _ = close(vm, f); return r; } Err(x) => -(x as i64) } } 157 => 4321, 241 => ENOSYS, 434..=450 => ENOSYS,
         _ => { vm.log(5, "native", &format!("syscall {nr} is not implemented")); ENOSYS }
     };
     Ok(r as u64)
