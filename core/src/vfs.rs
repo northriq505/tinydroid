@@ -49,6 +49,21 @@ pub fn dev_of(p: &str) -> u64 {
     else if p == "/dev" || p.starts_with("/dev/") { DEV_DEV }
     else { DEV_DATA }
 }
+/// Who owns a file, decided by its place: behind all of them is one user
+/// of this computer. External storage is the FUSE view Android presents
+/// (root:sdcard_rw), never the app itself: WhatsApp refuses to send a
+/// media file whose st_uid is its own, calling it an app-private share.
+/// App-private data and /proc/self belong to the app, as on a real phone.
+pub fn owner_of(p: &str, app: u32) -> (u32, u32) {
+    let p = norm(p);
+    let under = |d: &str| p == d || p.strip_prefix(d).is_some_and(|r| r.starts_with('/'));
+    let own_proc = under("/proc/self") || p.strip_prefix("/proc/").is_some_and(|r| r.split('/').next().is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())));
+    if own_proc || ["/data/data", "/data/user/0", "/data/user_de/0"].iter().any(|d| under(d)) { (app, app) }
+    else if under("/sdcard") || under("/storage") || under("/mnt") { (0, 1015) } // root:sdcard_rw
+    else if under("/data/local") { (2000, 2000) } // shell
+    else if under("/data") { (1000, 1000) } // system
+    else { (0, 0) } // root: proc, sys, dev, system
+}
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Stat { pub mode: u32, pub size: u64, pub mtime: i64, pub ino: u64, pub nlink: u32, pub dev: u64 }
 
@@ -1375,6 +1390,21 @@ mod tests {
         let mut f = Files::default();
         let h = f.add(OpenFile { kind: FKind::Dir, pos: 0, flags: 0, path: "/proc/self".into() });
         assert_eq!(f.fstat(h).unwrap().dev, DEV_PROC);
+    }
+    /// External storage is not owned by the app: WhatsApp refuses to send
+    /// a media file whose st_uid is its own ("owned by our application").
+    #[test]
+    fn owner_of_tells_storage_from_app_data() {
+        let app = 10085;
+        assert_ne!(owner_of("/storage/emulated/0/Pictures/Screenshots/x.png", app).0, app);
+        assert_eq!(owner_of("/storage/emulated/0/Pictures/Screenshots/x.png", app), (0, 1015));
+        assert_eq!(owner_of("/sdcard/Computer/x.png", app), (0, 1015));
+        assert_eq!(owner_of("/data/user/0/com.whatsapp/files/x", app), (app, app));
+        assert_eq!(owner_of("/data/data/com.whatsapp/files/x", app), (app, app));
+        assert_eq!(owner_of("/proc/self", app), (app, app));
+        assert_eq!(owner_of("/proc/cpuinfo", app), (0, 0));
+        assert_eq!(owner_of("/sys/devices/system/cpu/online", app), (0, 0));
+        assert_eq!(owner_of("/dev/null", app), (0, 0));
     }
     #[test]
     fn fstat_of_unlinked_open_file() {

@@ -22,10 +22,10 @@ fn refuse<T>(vm: &mut Vm, e: i32) -> Result<T, Trap> {
     err(k, why(e))
 }
 macro_rules! ux { ($vm:expr, $e:expr) => { match $e { Ok(v) => v, Err(e) => return fail($vm, e) } } }
-fn attrs(vm: &mut Vm, o: Ref, s: Stat) {
+fn attrs(vm: &mut Vm, o: Ref, s: Stat, p: &str) {
     let (sec, ns) = ((s.mtime.div_euclid(1000)) as u64, (s.mtime.rem_euclid(1000) * 1_000_000) as u64);
-    let uid = vm.ext.uid() as u64;
-    for (f, v) in [("st_mode", s.mode as u64), ("st_ino", s.ino), ("st_dev", s.dev), ("st_rdev", 0), ("st_nlink", s.nlink as u64), ("st_uid", uid), ("st_gid", uid), ("st_size", s.size), ("st_atime_sec", sec), ("st_atime_nsec", ns), ("st_mtime_sec", sec), ("st_mtime_nsec", ns), ("st_ctime_sec", sec), ("st_ctime_nsec", ns), ("st_birthtime_sec", sec)] { vm.set_field(o, f, v); }
+    let (uid, gid) = owner_of(p, vm.ext.uid()); let (uid, gid) = (uid as u64, gid as u64);
+    for (f, v) in [("st_mode", s.mode as u64), ("st_ino", s.ino), ("st_dev", s.dev), ("st_rdev", 0), ("st_nlink", s.nlink as u64), ("st_uid", uid), ("st_gid", gid), ("st_size", s.size), ("st_atime_sec", sec), ("st_atime_nsec", ns), ("st_mtime_sec", sec), ("st_mtime_nsec", ns), ("st_ctime_sec", sec), ("st_ctime_nsec", ns), ("st_birthtime_sec", sec)] { vm.set_field(o, f, v); }
 }
 /// What `poll` reports for a descriptor.
 fn ready(vm: &mut Vm, fd: i32, ev: u32) -> u32 { match vm.ext.files.get(fd) { Err(_) => 0x20, Ok(f) => match f.borrow().kind { FKind::Net(h) => vm.host.net_poll(h) as u32 & (ev | 0x18), _ => (if vm.ext.files.readable(fd) { ev & 1 } else { 0 }) | (if f.borrow().room() { ev & 4 } else { 0 }) } } }
@@ -78,10 +78,10 @@ pub fn register(n: &mut Nats) {
     n.n("close", |vm, a| { let _ = crate::a64::proc::close(vm, a.i(0)); Ok(0) });
     n.n("read", |vm, a| { let b = unsafe { std::slice::from_raw_parts_mut(a.j(1) as usize as *mut u8, a.i(3).max(0) as usize) }; let r = vm.ext.files.read(a.i(0), b, None, &mut |_| {}); Ok(ux!(vm, r).unwrap_or(0) as u64) });
     n.n("write", |vm, a| { if !vm.ext.files.room(a.i(0)) { return Err(Trap::Block(Wait::Io(a.i(0), true))); } let b = unsafe { std::slice::from_raw_parts(a.j(1) as usize as *const u8, a.i(3).max(0) as usize) }; let r = vm.ext.files.write(a.i(0), b, None); Ok(ux!(vm, r) as u64) });
-    fn stat(vm: &mut Vm, a: A, follow: bool) -> NRes { let p = cstr(a.j(0)); let r = stat_path(vm, &p, follow); let s = ux!(vm, r); vm.ext.files.trail.add(format!("nio {} {p}: dev {:#x}", if follow { "stat0" } else { "lstat0" }, s.dev)); attrs(vm, a.r(2), s); Ok(0) }
+    fn stat(vm: &mut Vm, a: A, follow: bool) -> NRes { let p = cstr(a.j(0)); let r = stat_path(vm, &p, follow); let s = ux!(vm, r); let ow = owner_of(&p, vm.ext.uid()); vm.ext.files.trail.add(format!("nio {} {p}: dev {:#x} uid {} gid {}", if follow { "stat0" } else { "lstat0" }, s.dev, ow.0, ow.1)); attrs(vm, a.r(2), s, &p); Ok(0) }
     n.n("stat0", |vm, a| stat(vm, a, true));
     n.n("lstat0", |vm, a| stat(vm, a, false));
-    n.n("fstat", |vm, a| { let r = vm.ext.files.fstat(a.i(0)); let s = ux!(vm, r); vm.ext.files.trail.add(format!("nio fstat fd {} {}: dev {:#x}", a.i(0), vm.ext.files.get(a.i(0)).map_or_default(|f| f.borrow().path.clone()), s.dev)); attrs(vm, a.r(1), s); Ok(0) });
+    n.n("fstat", |vm, a| { let r = vm.ext.files.fstat(a.i(0)); let s = ux!(vm, r); let fp = vm.ext.files.get(a.i(0)).map_or_default(|f| f.borrow().path.clone()); let ow = owner_of(&fp, vm.ext.uid()); vm.ext.files.trail.add(format!("nio fstat fd {} {fp}: dev {:#x} uid {} gid {}", a.i(0), s.dev, ow.0, ow.1)); attrs(vm, a.r(1), s, &fp); Ok(0) });
     n.n("access0", |vm, a| { let r = may(vm, &cstr(a.j(0)), a.i(2)); ux!(vm, r); Ok(0) });
     n.n("chmod0", |vm, a| { let r = chmod(vm, &cstr(a.j(0)), a.u(2)); ux!(vm, r); Ok(0) });
     n.n("fchmod", |vm, a| { let r = fchmod(vm, a.i(0), a.u(1)); ux!(vm, r); Ok(0) });

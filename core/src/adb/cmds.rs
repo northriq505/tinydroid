@@ -1,7 +1,7 @@
 //! The programs of a small Linux: what toybox has on a phone, with the options that people and tools use.
 use super::sh::{like, num, Fds, Io, Sh};
 use super::*;
-use crate::vfs::{dev_of, Stat, S_DIR};
+use crate::vfs::{dev_of, owner_of, Stat, S_DIR};
 use crate::zone::date;
 
 /// What a process says of itself to itself: here that is the app, and not whoever has the shell
@@ -232,11 +232,7 @@ pub fn label(uid: u32, target: i32, p: &str) -> String {
     format!("u:object_r:{what}:s0")
 }
 /// Whose is this file, and which group's? Behind all of them is one user of this computer, so the place decides.
-fn owner(p: &str) -> (u32, u32) {
-    let p = &crate::vfs::norm(p)[..];
-    let under = |d: &str| p.strip_prefix(d).map_or(false, |r| r.starts_with('/'));
-    if ["/data/data", "/data/user/0", "/data/user_de/0"].iter().any(|d| under(d)) { (10085, 10085) } else if p == "/sdcard" || under("/sdcard") || under("/storage") { (ROOT, 1015) } else if p == "/data/local" || under("/data/local") { (SHELL, SHELL) } else if p == "/data" || under("/data") { (1000, 1000) } else { (ROOT, ROOT) }
-}
+fn owner(p: &str) -> (u32, u32) { owner_of(p, 10085) }
 const BUILTIN: [&str; 26] = [":", ".", "source", "true", "false", "cd", "pwd", "echo", "printf", "test", "[", "[[", "export", "unset", "set", "shift", "exit", "return", "break", "continue", "read", "exec", "eval", "type", "command", "local"];
 const PROGRAMS: [&str; 100] = ["am", "appops", "awk", "base64", "basename", "bugreport", "cal", "cat", "chcon", "chmod", "chown", "chgrp", "clear", "cmd", "cmp", "content", "cp", "cut", "date", "dd", "df", "dirname", "dmesg", "du", "dumpsys", "env", "expr", "file", "find", "free", "getenforce", "getprop", "grep", "egrep", "fgrep", "groups", "head", "hostname", "id", "ime", "input", "kill", "killall", "ln", "logcat", "log", "ls", "md5sum", "mkdir", "mktemp", "monkey", "more", "mount", "mv", "netstat", "nl", "nohup", "pgrep", "pidof", "pkill", "pm", "printenv", "ps", "readlink", "realpath", "reboot", "restorecon", "rev", "rm", "rmdir", "run-as", "screencap", "sed", "seq", "service", "setenforce", "setprop", "settings", "sh", "sha1sum", "sha256sum", "sleep", "sort", "stat", "svc", "sync", "tac", "tail", "tee", "time", "timeout", "top", "touch", "toybox", "tr", "uiautomator", "uname", "uniq", "uptime", "wc"];
 const MORE: [&str; 17] = ["game", "gl", "cores", "web", "rotate", "which", "whoami", "wm", "xargs", "xxd", "yes", "start", "stop", "umask", "fps", "rate", "help"];

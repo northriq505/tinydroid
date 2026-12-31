@@ -932,21 +932,21 @@ fn clone_thread(vm: &mut Vm, c: &mut Ctx, a: &[u64; 6]) -> NRes {
     vm.called(id);
     Ok(id as u64)
 }
-fn stat_out(p: u64, s: &Stat, uid: u32) {
+fn stat_out(p: u64, s: &Stat, (uid, gid): (u32, u32)) {
     let b = sl(p, 128);
     b.fill(0);
     let (sec, ns) = ((s.mtime / 1000) as u64, (s.mtime % 1000) as u64 * 1_000_000);
-    w64(p, s.dev); w64(p + 8, s.ino); w32(p + 16, s.mode); w32(p + 20, s.nlink); w32(p + 24, uid); w32(p + 28, uid); w64(p + 48, s.size); w32(p + 56, 4096); w64(p + 64, (s.size + 511) / 512);
+    w64(p, s.dev); w64(p + 8, s.ino); w32(p + 16, s.mode); w32(p + 20, s.nlink); w32(p + 24, uid); w32(p + 28, gid); w64(p + 48, s.size); w32(p + 56, 4096); w64(p + 64, (s.size + 511) / 512);
     for k in 0..3 { w64(p + 72 + k * 16, sec); w64(p + 80 + k * 16, ns); }
 }
 /// struct statx (256 bytes): mask, blksize, attributes, nlink, uid, gid,
 /// mode, spare, ino, size, blocks, attributes_mask, atime, btime, ctime,
 /// mtime (each sec i64 + nsec u32 + spare), rdev major/minor, dev major/minor.
-fn statx_out(p: u64, s: &Stat, uid: u32) {
+fn statx_out(p: u64, s: &Stat, (uid, gid): (u32, u32)) {
     let b = sl(p, 256);
     b.fill(0);
     let (sec, ns) = ((s.mtime / 1000) as u64, (s.mtime % 1000) as u64 * 1_000_000);
-    w32(p, 0x0000_07ff); w32(p + 4, 4096); w32(p + 16, s.nlink); w32(p + 20, uid); w32(p + 24, uid);
+    w32(p, 0x0000_07ff); w32(p + 4, 4096); w32(p + 16, s.nlink); w32(p + 20, uid); w32(p + 24, gid);
     let b = sl(p, 256); b[28..30].copy_from_slice(&(s.mode as u16).to_le_bytes());
     w64(p + 32, s.ino); w64(p + 40, s.size); w64(p + 48, (s.size + 511) / 512);
     for k in 0..4 { w64(p + 64 + k * 16, sec); w32(p + 72 + k * 16, ns as u32); }
@@ -1303,16 +1303,16 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         56 => { let p = path_at(vm, fd, a[1]); let r = soon!(open_path(vm, &p, a[2] as i32, a[3] as u32)); if vm.trace & T_SVC != 0 { vm.log(3, "open", &format!("{p} = {r:?}")); } rr!(r) }
         57 => { let r = close(vm, fd); rr!(r.map(|_| 0)) }
         62 => e(vm.ext.files.seek(fd, a[1] as i64, a[2] as i32)),
-        80 => match vm.ext.files.fstat(fd) { Ok(s) => { let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let m = format!("svc80 fstat fd {fd} {fp}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
+        80 => match vm.ext.files.fstat(fd) { Ok(s) => { let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let ow = owner_of(&fp, uid); let m = format!("svc80 fstat fd {fd} {fp}: dev {:#x} ino {} uid {} gid {}", s.dev, s.ino, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[1], &s, ow); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
         // statx(dirfd, path, flags, mask, buf): AT_EMPTY_PATH stats the open file itself
         291 => {
             let empty = a[1] == 0 || unsafe { *(a[1] as usize as *const u8) } == 0;
-            let r = if empty && a[2] & 0x1000 != 0 && fd >= 0 { vm.ext.files.fstat(fd) } else { let p = path_at(vm, fd, a[1]); stat_path(vm, &p, a[2] & 0x100 == 0) };
-            match r { Ok(s) => { vm.ext.files.trail.add(format!("svc291 statx fd {fd}: dev {:#x}", s.dev)); statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } }
+            let (r, p) = if empty && a[2] & 0x1000 != 0 && fd >= 0 { (vm.ext.files.fstat(fd), vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone())) } else { let p = path_at(vm, fd, a[1]); (stat_path(vm, &p, a[2] & 0x100 == 0), p) };
+            match r { Ok(s) => { let ow = owner_of(&p, uid); let m = format!("svc291 statx fd {fd} {p}: dev {:#x} uid {} gid {}", s.dev, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } statx_out(a[4], &s, ow); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } }
         }
         // (AT_EMPTY_PATH: what is open itself, which may have no name any more)
         79 if a[3] & 0x1000 != 0 && a[1] != 0 && unsafe { *(a[1] as usize as *const u8) } == 0 && fd >= 0 => return syscall(vm, c, 80, [a[0], a[2], 0, 0, 0, 0]),
-        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { let m = format!("svc79 newfstatat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
+        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { let ow = owner_of(&p, uid); let m = format!("svc79 newfstatat {p}: dev {:#x} ino {} uid {} gid {}", s.dev, s.ino, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[2], &s, ow); 0 } Err(x) => -(x as i64) } }
         48 => { let p = path_at(vm, fd, a[1]); e(may(vm, &p, a[2] as i32).map(|_| 0)) }
         // only files and pipes: devices are for root
         33 => { let p = path_at(vm, fd, a[1]); match a[2] as u32 & 0o170000 { 0o010000 => e(soon!(vm.ext.files.mkfifo(&p, a[2] as u32 & 0o777)).map(|_| 0)), 0 | S_REG => match soon!(open_path(vm, &p, 0o301, a[2] as u32 & 0o777)) { Ok(f) => { let _ = close(vm, f); 0 } Err(x) => -(x as i64) }, _ => -1 } }
