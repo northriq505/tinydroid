@@ -939,6 +939,19 @@ fn stat_out(p: u64, s: &Stat, uid: u32) {
     w64(p, 1); w64(p + 8, s.ino); w32(p + 16, s.mode); w32(p + 20, s.nlink); w32(p + 24, uid); w32(p + 28, uid); w64(p + 48, s.size); w32(p + 56, 4096); w64(p + 64, (s.size + 511) / 512);
     for k in 0..3 { w64(p + 72 + k * 16, sec); w64(p + 80 + k * 16, ns); }
 }
+/// struct statx (256 bytes): mask, blksize, attributes, nlink, uid, gid,
+/// mode, spare, ino, size, blocks, attributes_mask, atime, btime, ctime,
+/// mtime (each sec i64 + nsec u32 + spare), rdev major/minor, dev major/minor.
+fn statx_out(p: u64, s: &Stat, uid: u32) {
+    let b = sl(p, 256);
+    b.fill(0);
+    let (sec, ns) = ((s.mtime / 1000) as u64, (s.mtime % 1000) as u64 * 1_000_000);
+    w32(p, 0x0000_07ff); w32(p + 4, 4096); w32(p + 16, s.nlink); w32(p + 20, uid); w32(p + 24, uid);
+    let b = sl(p, 256); b[28..30].copy_from_slice(&(s.mode as u16).to_le_bytes());
+    w64(p + 32, s.ino); w64(p + 40, s.size); w64(p + 48, (s.size + 511) / 512);
+    for k in 0..4 { w64(p + 64 + k * 16, sec); w32(p + 72 + k * 16, ns as u32); }
+    w32(p + 136, 1);
+}
 fn path_at(vm: &mut Vm, dir: i32, p: u64) -> String {
     let s = unsafe { cstr(p) };
     let r = if s.starts_with('/') { s } else if dir == -100 { format!("{}/{s}", vm.proc().cwd) } else { let d = vm.ext.files.get(dir).map(|f| f.borrow().path.clone()).unwrap_or_default(); if s.is_empty() { d } else { format!("{d}/{s}") } };
@@ -1284,7 +1297,13 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         56 => { let p = path_at(vm, fd, a[1]); let r = soon!(open_path(vm, &p, a[2] as i32, a[3] as u32)); if vm.trace & T_SVC != 0 { vm.log(3, "open", &format!("{p} = {r:?}")); } rr!(r) }
         57 => { let r = close(vm, fd); rr!(r.map(|_| 0)) }
         62 => e(vm.ext.files.seek(fd, a[1] as i64, a[2] as i32)),
-        80 => match vm.ext.files.fstat(fd) { Ok(s) => { if vm.trace & T_SVC != 0 { vm.log(3, "stat", &format!("{s:?}")); } stat_out(a[1], &s, uid); 0 } Err(x) => -(x as i64) },
+        80 => match vm.ext.files.fstat(fd) { Ok(s) => { if vm.trace & T_SVC != 0 { vm.log(3, "stat", &format!("{s:?}")); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd}: error {x}")); -(x as i64) } },
+        // statx(dirfd, path, flags, mask, buf): AT_EMPTY_PATH stats the open file itself
+        291 => {
+            let empty = a[1] == 0 || unsafe { *(a[1] as usize as *const u8) } == 0;
+            let r = if empty && a[2] & 0x1000 != 0 && fd >= 0 { vm.ext.files.fstat(fd) } else { let p = path_at(vm, fd, a[1]); stat_path(vm, &p, a[2] & 0x100 == 0) };
+            match r { Ok(s) => { statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd}: error {x}")); -(x as i64) } }
+        }
         // (AT_EMPTY_PATH: what is open itself, which may have no name any more)
         79 if a[3] & 0x1000 != 0 && a[1] != 0 && unsafe { *(a[1] as usize as *const u8) } == 0 && fd >= 0 => return syscall(vm, c, 80, [a[0], a[2], 0, 0, 0, 0]),
         79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
@@ -1598,7 +1617,7 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         5..=7 => -95, 14..=16 => -61, 11..=13 => 0,
         super::signal::FALL..=1064 => { let sig = (nr - super::signal::FALL) as i32; if super::child::lone(vm) || super::child::others(vm) { return super::child::exit(vm, c, Some(-sig)); } vm.proc().fell = sig; return Err(Trap::Exit(128 + sig)); }
         221 if !vm.proc().exe.is_empty() => return super::child::turn(vm, c, &a),
-        260 => return super::child::wait4(vm, c, &a), 95 => return super::child::waitid(vm, c, &a), 37 => -1, 291 => ENOSYS, 281 | 221 => -13,
+        260 => return super::child::wait4(vm, c, &a), 95 => return super::child::waitid(vm, c, &a), 37 => -1, 281 | 221 => -13,
         277 => super::seccomp::syscall(vm, &a),
         45 => { let p = path_at(vm, -100, a[0]); match soon!(open_path(vm, &p, 1, 0)) { Ok(f) => { let r = syscall(vm, c, 46, [f as u64, a[1], 0, 0, 0, 0]); let _ = close(vm, f); return r; } Err(x) => -(x as i64) } } 157 => 4321, 241 => ENOSYS, 434..=450 => ENOSYS,
         _ => { vm.log(5, "native", &format!("syscall {nr} is not implemented")); ENOSYS }
