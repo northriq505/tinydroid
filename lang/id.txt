@@ -1172,3 +1172,30 @@ Restore gagal ({0}), dan mengembalikan data lama juga gagal. Salinannya ada di T
 
 Restore failed: {0}. Nothing was changed.
 Restore gagal: {0}. Tidak ada yang berubah.
+
+Key mapping (WASD and mouse)
+Pemetaan tombol (WASD dan mouse)
+
+Joystick side
+Sisi joystick
+
+Mouse look speed
+Kecepatan mouse look
+
+left
+kiri
+
+right
+kanan
+
+Key mapping on. WASD moves, right mouse looks, F9 turns it off.
+Pemetaan tombol aktif. WASD bergerak, mouse kanan untuk melihat, F9 mematikan.
+
+Key mapping off.
+Pemetaan tombol mati.
+
+Gamepad connected.
+Gamepad terhubung.
+
+Gamepad disconnected.
+Gamepad terputus.

@@ -60,7 +60,7 @@ public final class Misc {
         public void releaseVirtualDisplay(IVirtualDisplayCallback cb) { Boards.release(cb); }
     }
     public abstract static class Input extends IInputManager.Stub {
-        public int[] getInputDeviceIds() { return new int[] { -1, 1 }; }
+        public int[] getInputDeviceIds() { return new int[] { -1, 1, 2 }; }
         public void requestPointerCapture(IBinder window, boolean on) { Wm.get().capture(window, on); }
         /** An app may send something to its own windows. Tests that run in it are not the app. */
         public boolean injectInputEvent(InputEvent e, int mode) { if (Probe.now != null) Probe.robot(); return Wm.get().inject(e, mode); }
@@ -73,8 +73,8 @@ public final class Misc {
                 for (java.lang.reflect.Constructor<?> k : KeyCharacterMap.class.getDeclaredConstructors()) if (k.getParameterCount() == 2 || k.getParameterCount() == 1) { @SuppressWarnings("unchecked") java.lang.reflect.Constructor<KeyCharacterMap> q = (java.lang.reflect.Constructor<KeyCharacterMap>) k; if (q.getParameterTypes()[0] == long.class || q.getParameterTypes()[0] == int.class) kc = q; }
                 kc.setAccessible(true);
                 KeyCharacterMap m = kc.newInstance((long) (id + 2));
-                boolean kb = id == -1;
-                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, kb ? "Virtual" : "Touch", 0, 0, kb ? "kbd" : "touch", false, kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
+                boolean kb = id == -1, pad = id == 2;
+                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, pad ? "Tinydroid Gamepad" : kb ? "Virtual" : "Touch", 0x045e, 0x028e, pad ? "pad" : kb ? "kbd" : "touch", false, pad ? InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK : kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
                 return d;
             } catch (Exception e) { android.util.Log.w("tinydroid", "input device", e); return null; }
         }

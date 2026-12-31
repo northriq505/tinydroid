@@ -1,7 +1,7 @@
 //! The device in a window of its own: picture, mouse, wheel, keys, and files that are dropped on it.
 //! There is one window, so its state is static; everything runs on the thread of the device.
 use super::api::*;
-use super::{carry, one};
+use super::{carry, one, pad};
 use tinydroid_core::gfx::geom::IRect;
 use tinydroid_core::machine::Machine;
 use tinydroid_core::tr;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask { Install(String), Say(String), /* an address from the browser */ Link(String), Net, Fps(u32), /* hold it another way */ Turn, /* count pictures */ Meter, /* fill the monitor */ Full(bool), Game(&'static str), Close }
-enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
+enum In { Touch(i32, f32, f32, i32), Pad(String), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, client: (i32, i32), at: Rect,
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
@@ -34,12 +34,20 @@ struct State {
     clip: String, clip_img: u64, clip_img_path: String,
     /// a tray icon is there, for the balloons of app notifications (Tahap 2)
     tray: bool,
+    /// key mapping (Tahap 3): on, joystick on the right, mouse-look speed,
+    /// moved key points (virtual key, percent x, percent y), keys held as
+    /// fingers, WASD held, the joystick finger is down, mouse-look is held
+    /// and where its finger and the mouse are, the gamepad
+    map_on: bool, joy_right: bool, look_sens: f32, points: Vec<(usize, f32, f32)>,
+    mapped: Vec<usize>, wasd: [bool; 4], joy_down: bool,
+    look_down: bool, look_at: (f32, f32), look_mouse: (i32, i32),
+    pad: Option<Box<pad::Pad>>,
 }
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false,
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false, map_on: false, joy_right: false, look_sens: 1.0, points: Vec::new(), mapped: Vec::new(), wasd: [false; 4], joy_down: false, look_down: false, look_at: (0., 0.), look_mouse: (0, 0), pad: None,
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -181,7 +189,7 @@ unsafe fn fill(on: bool) {
 }
 /// As it was left the last time this app ran
 pub fn full(on: bool) { let t = s(); if t.shown { unsafe { fill(on); } } else { t.wish = on; } }
-pub fn typing(on: bool) { let t = s(); t.typing = on; if on { release(); } unsafe { settle(false); ime(on) } }
+pub fn typing(on: bool) { let t = s(); t.typing = on; if on { release(); release_mapped(); } unsafe { settle(false); ime(on) } }
 // ---- input methods: Windows shows their lists of words, what they work on stands in the app ----
 macro_rules! imm { ($n:expr, $($t:ty),*) => {{ let f = far("imm32.dll", $n); if f == 0 { None } else { Some(std::mem::transmute::<usize, unsafe extern "system" fn($($t),*) -> isize>(f)) } }} }
 /// Without a field for text the keys belong to the app: an input method would keep them.
@@ -612,6 +620,79 @@ fn clip_seed() {
     let _ = std::fs::remove_file(format!("{d}\\data\\system\\clip-img"));
     let _ = std::fs::write(format!("{d}\\data\\system\\clip"), v);
 }
+
+// ---- key mapping (Tahap 3). Off unless the app's profile asks or F9 is
+// pressed; never while somebody writes text. WASD is one joystick finger,
+// other keys are fingers that rest on their point while held, the right
+// mouse button drags a look finger. No macros, no repeats: a human hand. ----
+/// Where single keys rest by default, percent of the screen
+const POINTS: [(usize, f32, f32); 8] = [
+    (0x20, 88., 78.), // Space
+    (0x10, 78., 88.), // Shift
+    (0x45, 88., 60.), // E
+    (0x51, 78., 60.), // Q
+    (0x46, 68., 78.), // F
+    (0x52, 68., 60.), // R
+    (0x43, 58., 88.), // C
+    (0x47, 58., 60.), // G
+];
+fn point_of(vk: usize) -> Option<(f32, f32)> {
+    let t = s();
+    t.points.iter().find(|p| p.0 == vk).map(|p| (p.1, p.2)).or_else(|| POINTS.iter().find(|p| p.0 == vk).map(|p| (p.1, p.2)))
+}
+fn wasd_at(vk: usize) -> Option<usize> { [0x57, 0x41, 0x53, 0x44].iter().position(|k| *k == vk) }
+/// The joystick finger follows WASD around its anchor.
+fn joy_move() {
+    let t = s();
+    let (ax, ay) = (t.dev.0 as f32 * if t.joy_right { 0.82 } else { 0.18 }, t.dev.1 as f32 * 0.72);
+    let r = t.dev.0.min(t.dev.1) as f32 * 0.11;
+    let dx = (t.wasd[3] as i32 - t.wasd[1] as i32) as f32;
+    let dy = (t.wasd[2] as i32 - t.wasd[0] as i32) as f32;
+    if dx == 0. && dy == 0. {
+        if t.joy_down { t.joy_down = false; t.input.push(In::Touch(1, ax, ay, 1)); }
+        return;
+    }
+    let n = (dx * dx + dy * dy).sqrt();
+    let p = (ax + dx / n * r, ay + dy / n * r);
+    t.input.push(In::Touch(if t.joy_down { 2 } else { 0 }, p.0, p.1, 1));
+    t.joy_down = true;
+}
+/// A mapped key went down or up. True if it was one of ours.
+fn mapped_key(vk: usize, down: bool) -> bool {
+    let t = s();
+    if let Some(i) = wasd_at(vk) {
+        if down { if !t.map_on || t.typing { return false; } t.wasd[i] = true; joy_move(); return true; }
+        if !t.wasd[i] { return false; }
+        t.wasd[i] = false; joy_move(); return true;
+    }
+    let Some((px, py)) = point_of(vk) else { return false };
+    let p = (t.dev.0 as f32 * px / 100., t.dev.1 as f32 * py / 100.);
+    if down {
+        if !t.map_on || t.typing || t.mapped.contains(&vk) { return t.mapped.contains(&vk); }
+        t.mapped.push(vk);
+        t.input.push(In::Touch(0, p.0, p.1, 100 + vk as i32));
+        true
+    } else {
+        let Some(i) = t.mapped.iter().position(|k| *k == vk) else { return false };
+        t.mapped.swap_remove(i);
+        t.input.push(In::Touch(1, p.0, p.1, 100 + vk as i32));
+        true
+    }
+}
+/// Every mapped finger lifts: focus lost, mapping off, typing begins.
+fn release_mapped() {
+    let t = s();
+    t.wasd = [false; 4];
+    if t.joy_down { t.joy_down = false; t.input.push(In::Touch(3, 0., 0., 1)); }
+    for vk in std::mem::take(&mut t.mapped) { t.input.push(In::Touch(3, 0., 0., 100 + vk as i32)); }
+    if t.look_down { t.look_down = false; t.input.push(In::Touch(3, 0., 0., 9)); }
+}
+/// What the app's profile chose for key mapping (profile.rs).
+pub fn mapping(on: bool, joy_right: bool, look: f32, points: Vec<(usize, f32, f32)>) {
+    let t = s();
+    t.map_on = on; t.joy_right = joy_right; t.look_sens = look; t.points = points;
+    if on { eprintln!("key mapping on for this app (F9 turns it off)"); }
+}
 unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
     let t = s();
     let at = (b as i16 as i32, (b >> 16) as i16 as i32);
@@ -671,7 +752,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if i >= 0 { t.press = i; return 0; }
             t.down = true;
             let p = point(at.0, at.1);
-            t.input.push(In::Touch(0, p.0, p.1));
+            t.input.push(In::Touch(0, p.0, p.1, 0));
             return 0;
         }
         0x200 => {
@@ -681,10 +762,19 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                 let up = at.1 >= t.client.1 - if t.up { t.bar * 3 / 2 } else { 3 };
                 if up != t.up { t.up = true; bar_changed(); t.up = up; }
             }
+            if t.look_down {
+                let (dx, dy) = (at.0 - t.look_mouse.0, at.1 - t.look_mouse.1);
+                t.look_mouse = at;
+                let k = t.look_sens * t.dev.0 as f32 / (t.at.r - t.at.l).max(1) as f32;
+                t.look_at.0 = (t.look_at.0 + dx as f32 * k).clamp(0., t.dev.0 as f32);
+                t.look_at.1 = (t.look_at.1 + dy as f32 * k).clamp(0., t.dev.1 as f32);
+                let p = t.look_at;
+                t.input.push(In::Touch(2, p.0, p.1, 9));
+            }
             if t.down {
                 let p = point(at.0, at.1);
                 // one is enough for a turn of the device
-                if let Some(In::Touch(2, x, y)) = t.input.last_mut() { (*x, *y) = p; } else { t.input.push(In::Touch(2, p.0, p.1)); }
+                if let Some(In::Touch(2, x, y, 0)) = t.input.last_mut() { (*x, *y) = p; } else { t.input.push(In::Touch(2, p.0, p.1, 0)); }
             } else {
                 let i = button(at.0, at.1);
                 if i != t.hover { if t.hover < 0 { TrackMouseEvent(&mut Track { size: 24, flags: 2, wnd: w, time: 0 }); } t.hover = i; bar_changed(); }
@@ -695,17 +785,19 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             let i = button(at.0, at.1);
             let (d, p) = (std::mem::take(&mut t.down), std::mem::replace(&mut t.press, -1));
             ReleaseCapture();
-            if d { let p = point(at.0, at.1); t.input.push(In::Touch(1, p.0, p.1)); }
+            if d { let p = point(at.0, at.1); t.input.push(In::Touch(1, p.0, p.1, 0)); }
             if p >= 0 && p == i { match i { 0 => key(4), 1 => key(3), 2 => pick(None), 3 => t.asks.push(Ask::Net), 4 => choose(), _ => toggle() } }
             return 0;
         }
-        0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0.)); } return 0; }
+        0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0., 0)); } release_mapped(); return 0; }
         0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.up { bar_changed(); t.up = false; } return 0; }
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
         0x07 => { clip_seed(); return 0; }
-        0x08 => { release(); return 0; }
-        0x205 | 0x20c => { key(4); return if m == 0x20c { 1 } else { 0 }; }
+        0x08 => { release(); release_mapped(); return 0; }
+        0x204 => { if t.map_on && button(at.0, at.1) < 0 { t.look_down = true; t.look_mouse = at; t.look_at = (t.dev.0 as f32 * 0.7, t.dev.1 as f32 * 0.5); let p = t.look_at; t.input.push(In::Touch(0, p.0, p.1, 9)); SetCapture(w); return 0; } }
+        0x205 => { if t.look_down { t.look_down = false; let p = t.look_at; t.input.push(In::Touch(1, p.0, p.1, 9)); ReleaseCapture(); return 0; } if !t.map_on { key(4); } return 0; }
+        0x20c => { key(4); return 1; }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well
         0x20a | 0x20e => {
             let mut p = Point { x: at.0, y: at.1 };
@@ -725,11 +817,14 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if a == 0x52 && ctrl && !alt { if !again { t.asks.push(Ask::Turn); } t.mute = true; return 0; }
             if a == 0x7a || a == 13 && alt { if !again { toggle(); } return 0; }
             if a == 0x79 { if !again { t.asks.push(Ask::Meter); } return 0; }
+            if a == 0x78 { if !again { t.map_on = !t.map_on; if !t.map_on { release_mapped(); } let on = t.map_on; t.asks.push(Ask::Say(if on { tr!("Key mapping on. WASD moves, right mouse looks, F9 turns it off.").into() } else { tr!("Key mapping off.").into() })); } t.mute = true; return 0; }
+            if t.map_on && !t.typing && !ctrl && !alt && mapped_key(a, true) { t.mute = true; return 0; }
             let c = code(a, b, t.typing);
             t.mute = c != 0 && !alt;
             if t.mute { let m = meta(); t.input.push(In::Key(true, c, m)); if !t.held.contains(&c) { t.held.push(c); } return 0; }
         }
         0x101 | 0x105 => {
+            if mapped_key(a, false) { return 0; }
             let c = code(a, b, t.typing);
             if let Some(i) = t.held.iter().position(|x| *x == c) { t.held.swap_remove(i); let m = meta(); t.input.push(In::Key(false, c, m)); return 0; }
         }
@@ -826,7 +921,13 @@ pub fn pump(m: &mut Machine) {
         t.askew = false;
         unsafe { if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 && (t.client.0 > t.client.1 - t.bar) != (t.dev.0 > t.dev.1) { let mut r = Rect::default(); GetWindowRect(t.wnd, &mut r); shape(r); } }
     }
-    for i in std::mem::take(&mut t.input) { match i { In::Touch(a, x, y) => m.touch(a, x, y), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }
+    if t.pad.is_none() { t.pad = Some(Box::default()); }
+    if let Some(p) = &mut t.pad {
+        let (lines, arrived) = p.poll();
+        for l in lines { t.input.push(In::Pad(l)); }
+        if let Some(on) = arrived { eprintln!("gamepad {}", if on { "connected" } else { "gone" }); t.asks.push(Ask::Say(if on { tr!("Gamepad connected.").into() } else { tr!("Gamepad disconnected.").into() })); }
+    }
+    for i in std::mem::take(&mut t.input) { match i { In::Touch(a, x, y, id) => m.touch_id(a, x, y, id), In::Pad(l) => m.pad(&l), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }
     let r = std::mem::take(&mut t.again);
     if r.r > r.l { m.expose(IRect::new(r.l, r.t, r.r, r.b)); }
     if !t.shown {

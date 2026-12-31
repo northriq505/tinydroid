@@ -13,6 +13,7 @@ pub mod keys;
 pub mod link;
 pub mod mem;
 pub mod one;
+pub mod pad;
 pub mod page;
 pub mod shortcut;
 pub mod sock;
