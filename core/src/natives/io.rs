@@ -329,9 +329,9 @@ pub fn register(n: &mut Nats) {
     n.n("readv", |vm, a| vectors(vm, a, false));
     n.n("writev", |vm, a| vectors(vm, a, true));
     n.n("lseek", |vm, a| Ok(sys!(vm, "lseek", vm.ext.files.seek(fd_int(vm, a.r(1)), a.j(2), a.i(4)))));
-    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); vm.ext.files.trail.add(format!("Os.stat {p}: dev {:#x}", s.dev)); Ok(stat_obj(vm, s) as u64) });
-    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); vm.ext.files.trail.add(format!("Os.lstat {p}: dev {:#x}", s.dev)); Ok(stat_obj(vm, s) as u64) });
-    n.n("fstat", |vm, a| { let fd = fd_int(vm, a.r(1)); let s = sys!(vm, "fstat", vm.ext.files.fstat(fd)); vm.ext.files.trail.add(format!("Os.fstat fd {fd} {}: dev {:#x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()), s.dev)); Ok(stat_obj(vm, s) as u64) });
+    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); { let m = format!("Os.stat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
+    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); { let m = format!("Os.lstat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
+    n.n("fstat", |vm, a| { let fd = fd_int(vm, a.r(1)); let s = sys!(vm, "fstat", vm.ext.files.fstat(fd)); { let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let m = format!("Os.fstat fd {fd} {fp}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
     n.n("access", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "access", crate::a64::proc::may(vm, &p, a.i(2))); Ok(1) });
     n.n("chmod", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "chmod", crate::a64::proc::chmod(vm, &p, a.u(2))); Ok(0) });
     n.n("fchmod", |vm, a| { let fd = fd_int(vm, a.r(1)); sys!(vm, "fchmod", crate::a64::proc::fchmod(vm, fd, a.u(2))); Ok(0) });
@@ -339,7 +339,7 @@ pub fn register(n: &mut Nats) {
     n.n("remove", |vm, a| { let p = path(vm, a.r(1))?; let t = vm.t().id; vm.ext.files.fs.patience(t); sys!(vm, "remove", vm.ext.files.fs.remove(&p, None)); Ok(0) });
     n.n("unlink", |vm, a| { let p = path(vm, a.r(1))?; let t = vm.t().id; vm.ext.files.fs.patience(t); sys!(vm, "unlink", vm.ext.files.fs.remove(&p, Some(false))); Ok(0) });
     n.n("rename", |vm, a| { let p = path(vm, a.r(1))?; let q = path(vm, a.r(2))?; let t = vm.t().id; vm.ext.files.fs.patience(t); sys!(vm, "rename", vm.ext.files.fs.rename(&p, &q)); Ok(0) });
-    n.n("readlink", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "readlink", match crate::a64::proc::proc_link(vm, &p) { Some(s) => Ok(s), None => vm.ext.files.fs.readlink(&p) }); Ok(vm.str_new(&s) as u64) });
+    n.n("readlink", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "readlink", match crate::a64::proc::proc_link(vm, &p) { Some(s) => Ok(s), None => vm.ext.files.fs.readlink(&p) }); if p.starts_with("/proc") { vm.log(6, "stat", &format!("Os.readlink {p} -> {s}")); } Ok(vm.str_new(&s) as u64) });
     n.n("realpath", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "realpath", crate::a64::proc::stat_path(vm, &p, true)); let s = vm.ext.files.real(&p); Ok(vm.str_new(&s) as u64) });
     for s in ["chown", "lchown", "fchown", "setsockoptLinger", "setsockoptByte", "setsockoptGroupReq", "setsockoptIpMreqn", "madvise", "msync", "mlock", "munlock", "tcdrain", "prctl"] { n.n(s, |_, _| Ok(0)); }
     n.n("ftruncate", |vm, a| { let fd = fd_int(vm, a.r(1)); let f = sys!(vm, "ftruncate", vm.ext.files.get(fd)); let h = if let FKind::File(h) = f.borrow().kind { h } else { return errno(vm, "ftruncate", EINVAL) }; sys!(vm, "ftruncate", vm.ext.files.fs.truncate(h, a.j(2) as u64)); Ok(0) });
@@ -426,8 +426,8 @@ pub fn register(n: &mut Nats) {
     n.n("strerror", |vm, a| { let s = why(a.i(1)); Ok(vm.str_new(&s) as u64) });
     n.n("strsignal", |vm, a| { let s = format!("Signal {}", a.i(1)); Ok(vm.str_new(&s) as u64) });
     n.n("gai_strerror", |vm, a| Ok(vm.str_new(match a.i(1) { 2 => "Temporary failure in name resolution", 5 => "ai_family not supported", 8 => "hostname nor servname provided, or not known", _ => "No address associated with hostname" }) as u64));
-    n.n("statvfs", statvfs);
-    n.n("fstatvfs", statvfs);
+    n.n("statvfs", |vm, a| { let p = path(vm, a.r(1))?; Ok(statvfs(vm, dev_of(&p), &p) as u64) });
+    n.n("fstatvfs", |vm, a| { let fd = fd_int(vm, a.r(1)); let dev = vm.ext.files.fstat(fd).map_or(DEV_DATA, |s| s.dev); let p = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); Ok(statvfs(vm, dev, &format!("fd {fd} {p}")) as u64) });
     n.n("getxattr", |vm, a| {
         let (p, name) = (vm.str_get(a.r(1)), vm.str_get(a.r(2)));
         match attribute(vm, &p, &name, true) { Ok(v) => Ok(vm.arr_bytes(format!("{v}\0").as_bytes()) as u64), Err(x) => errno(vm, "getxattr", x) }
@@ -869,12 +869,17 @@ fn fcntl(vm: &mut Vm, f: Ref, cmd: i32, arg: i32) -> NRes {
         _ => Ok(0),
     }
 }
-fn statvfs(vm: &mut Vm, _a: A) -> NRes {
+fn statvfs(vm: &mut Vm, dev: u64, what: &str) -> Ref {
+    // f_fsid names the filesystem: it was 0 for storage and /proc alike,
+    // so an app comparing the two (WhatsApp's share check) saw one procfs
     let (f, t) = vm.ext.files.fs.space();
     let c = vm.boot("Landroid/system/StructStatVfs;");
     let o = vm.heap.new_obj(c);
-    for (k, v) in [("f_bsize", 4096), ("f_frsize", 4096), ("f_blocks", t / 4096), ("f_bfree", f / 4096), ("f_bavail", f / 4096), ("f_files", 1 << 20), ("f_ffree", 1 << 19), ("f_favail", 1 << 19), ("f_namemax", 255)] { vm.set_field(o, k, v); }
-    Ok(o as u64)
+    for (k, v) in [("f_bsize", 4096), ("f_frsize", 4096), ("f_blocks", t / 4096), ("f_bfree", f / 4096), ("f_bavail", f / 4096), ("f_files", 1 << 20), ("f_ffree", 1 << 19), ("f_favail", 1 << 19), ("f_fsid", dev), ("f_flag", 0), ("f_namemax", 255)] { vm.set_field(o, k, v); }
+    let m = format!("Os.statvfs {what}: f_fsid {dev:#x}");
+    vm.ext.files.trail.add(m.clone());
+    if what.contains("Screenshots") || what.contains("/proc") { vm.log(6, "stat", &m); }
+    o
 }
 pub fn crc32(c: u32, b: &[u8]) -> u32 {
     static T: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();

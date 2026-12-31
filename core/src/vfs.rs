@@ -1209,7 +1209,7 @@ impl Files {
     /// The path of a file without links in it
     pub fn real(&self, p: &str) -> String { self.fs.way(p, true).ok().flatten().unwrap_or_else(|| norm(p)) }
     pub fn stat(&mut self, p: &str, follow: bool) -> Result<Stat, i32> {
-        if let Some(p) = self.behind(p) { return if follow { self.stat(&p, true) } else { Ok(Stat { mode: 0o120777, size: 64, mtime: 0, ino: 6, nlink: 1 , dev: DEV_DATA}) }; }
+        if let Some(p) = self.behind(p) { return if follow { self.stat(&p, true) } else { Ok(Stat { mode: 0o120777, size: p.len() as u64, mtime: 0, ino: 6, nlink: 1 , dev: DEV_PROC}) }; }
         let way = self.fs.way(p, follow)?;
         let p = way.as_deref().unwrap_or(p);
         if let Some(n) = p.strip_prefix("/dev/") {

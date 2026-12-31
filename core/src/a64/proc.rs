@@ -1047,7 +1047,7 @@ fn stat_path_(vm: &mut Vm, path: &str, follow: bool) -> Result<Stat, i32> {
         let p = own(vm, &norm(path));
         // who asks about the link itself reads it only when it is one, and goes on without checking when it is not (Dart)
         if let Some(l) = proc_link(vm, &p) {
-            if !follow { return Ok(Stat { mode: S_LNK | 0o777, size: l.len() as u64, mtime: 0, ino: 1 << 48 | 2, nlink: 1 , dev: DEV_DATA}); }
+            if !follow { return Ok(Stat { mode: S_LNK | 0o777, size: l.len() as u64, mtime: 0, ino: 1 << 48 | 2, nlink: 1 , dev: dev_of(&p)}); }
             // the same file as the one that it leads to: realpath compares them (.NET)
             if p == "/proc/self/exe" { let e = running(vm); return vm.ext.files.stat(&e, true); }
         }
@@ -1303,7 +1303,7 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         56 => { let p = path_at(vm, fd, a[1]); let r = soon!(open_path(vm, &p, a[2] as i32, a[3] as u32)); if vm.trace & T_SVC != 0 { vm.log(3, "open", &format!("{p} = {r:?}")); } rr!(r) }
         57 => { let r = close(vm, fd); rr!(r.map(|_| 0)) }
         62 => e(vm.ext.files.seek(fd, a[1] as i64, a[2] as i32)),
-        80 => match vm.ext.files.fstat(fd) { Ok(s) => { vm.ext.files.trail.add(format!("svc80 fstat fd {fd} {}: dev {:#x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()), s.dev)); stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
+        80 => match vm.ext.files.fstat(fd) { Ok(s) => { let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let m = format!("svc80 fstat fd {fd} {fp}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
         // statx(dirfd, path, flags, mask, buf): AT_EMPTY_PATH stats the open file itself
         291 => {
             let empty = a[1] == 0 || unsafe { *(a[1] as usize as *const u8) } == 0;
@@ -1312,7 +1312,7 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         }
         // (AT_EMPTY_PATH: what is open itself, which may have no name any more)
         79 if a[3] & 0x1000 != 0 && a[1] != 0 && unsafe { *(a[1] as usize as *const u8) } == 0 && fd >= 0 => return syscall(vm, c, 80, [a[0], a[2], 0, 0, 0, 0]),
-        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { vm.ext.files.trail.add(format!("svc79 newfstatat {p}: dev {:#x}", s.dev)); stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
+        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { let m = format!("svc79 newfstatat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
         48 => { let p = path_at(vm, fd, a[1]); e(may(vm, &p, a[2] as i32).map(|_| 0)) }
         // only files and pipes: devices are for root
         33 => { let p = path_at(vm, fd, a[1]); match a[2] as u32 & 0o170000 { 0o010000 => e(soon!(vm.ext.files.mkfifo(&p, a[2] as u32 & 0o777)).map(|_| 0)), 0 | S_REG => match soon!(open_path(vm, &p, 0o301, a[2] as u32 & 0o777)) { Ok(f) => { let _ = close(vm, f); 0 } Err(x) => -(x as i64) }, _ => -1 } }
@@ -1333,7 +1333,7 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         // with room behind the end of the file, which keeps its length
         47 if a[1] == 1 => if vm.ext.files.get(fd).is_ok() { 0 } else { -9 },
         47 => e(vm.ext.files.reserve(fd, a[2] as i64, a[3] as i64).map(|_| 0)),
-        78 => { let p = path_at(vm, fd, a[1]); let r = if let Some(l) = proc_link(vm, &p) { Ok(l) } else if p.starts_with("/proc/self/fd/") { Err(2) } else { vm.ext.files.fs.readlink(&p) }; match r { Ok(s) => { let n = s.len().min(a[3] as usize); sl(a[2], n as u64).copy_from_slice(&s.as_bytes()[..n]); n as i64 } Err(x) => -(x as i64) } }
+        78 => { let p = path_at(vm, fd, a[1]); let r = if let Some(l) = proc_link(vm, &p) { Ok(l) } else if p.starts_with("/proc/self/fd/") { Err(2) } else { vm.ext.files.fs.readlink(&p) }; match r { Ok(s) => { if p.starts_with("/proc") { vm.log(6, "stat", &format!("svc78 readlink {p} -> {s}")); } let n = s.len().min(a[3] as usize); sl(a[2], n as u64).copy_from_slice(&s.as_bytes()[..n]); n as i64 } Err(x) => -(x as i64) } }
         17 => { let s = vm.proc().cwd.clone(); let n = s.len() + 1; sl(a[0], n as u64)[..n - 1].copy_from_slice(s.as_bytes()); sl(a[0], n as u64)[n - 1] = 0; n as i64 }
         49 | 50 => {
             let p = if nr == 49 { path_at(vm, -100, a[0]) } else { match vm.ext.files.get(fd) { Ok(f) => f.borrow().path.clone(), Err(x) => ok!(-x) } };
@@ -1369,7 +1369,7 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
             // procfs from storage by it, as they do by st_dev
             let (what, dev) = if nr == 43 { let p = path_at(vm, -100, a[0]); let d = dev_of(&p); (p, d) } else { let p = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let d = vm.ext.files.fstat(fd).map_or_else(|_| dev_of(&p), |s| s.dev); (format!("fd {fd} {p}"), d) };
             let f_type: u64 = match dev { DEV_PROC => 0x9fa0, DEV_SYS => 0x6265_6572, DEV_DEV => 0x0102_1994, _ => 0xef53 };
-            vm.ext.files.trail.add(format!("{} {what}: f_type {f_type:#x} dev {dev:#x}", if nr == 43 { "statfs" } else { "fstatfs" }));
+            { let m = format!("{} {what}: f_type {f_type:#x} dev {dev:#x}", if nr == 43 { "statfs" } else { "fstatfs" }); vm.ext.files.trail.add(m.clone()); if what.contains("Screenshots") || what.contains("/proc") { vm.log(6, "stat", &m); } }
             let b = sl(a[1], 120); b.fill(0); let (fr, to) = vm.ext.files.fs.space(); w64(a[1], f_type); w64(a[1] + 8, 4096); w64(a[1] + 16, to / 4096); w64(a[1] + 24, fr / 4096); w64(a[1] + 32, fr / 4096); w64(a[1] + 40, 1 << 20); w64(a[1] + 48, 1 << 19); w64(a[1] + 56, dev); w64(a[1] + 64, 255); w64(a[1] + 72, 4096); 0
         }
         23 => { let f = vm.ext.files.get(fd); rr!(f.map(|f| vm.ext.files.add_fd(f))) }
