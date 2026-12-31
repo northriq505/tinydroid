@@ -7,7 +7,7 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* notifications */ pub notes: u32, /* the microphone is on (Tahap 4a): a dot nobody can miss */ pub mic: bool, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
 pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
 
 /// Refresh clock and memory readout; damages the bar when the text changed.
@@ -50,7 +50,7 @@ pub fn toast(vm: &mut Vm, t: &str, ms: u64) { let at = vm.host.now() + ms * 1_00
 pub fn places(vm: &Vm) -> Vec<IRect> {
     let (u, s) = (&vm.ext.fw.ui, &vm.ext.fw.screen);
     let mut v = vec![];
-    if u.bar != 0 || u.meter { v.push(IRect::new(0, 0, s.w, bar_h(vm))); }
+    if u.bar != 0 || u.meter || u.mic { v.push(IRect::new(0, 0, s.w, bar_h(vm))); }
     if u.toast.is_some() { v.push(room(s)); }
     v
 }
@@ -70,6 +70,8 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         r.text(&run, side(14. * d, run.width), base, &p);
         // somebody has something to say: a dot beside the clock
         if vm.ext.fw.ui.notes > 0 { let (x, y) = (side(20. * d + run.width, 6. * d), h as f32 / 2. - 3. * d); let mut o = Path::default(); o.oval(&Rect::new(x, y, x + 6. * d, y + 6. * d), true); r.path(&o, &p); }
+        // the microphone is on: a green dot, always in the same place
+        if vm.ext.fw.ui.mic { let (x, y) = (side(72. * d, 8. * d), h as f32 / 2. - 4. * d); let mut o = Path::default(); o.oval(&Rect::new(x, y, x + 8. * d, y + 8. * d), true); r.path(&o, &Paint { color: 0xff34_c759, flags: F_AA, ..Default::default() }); }
         // battery outline and level
         let (bx, by) = (side(w - 14. * d - 9. * d, 8. * d), h as f32 / 2. - 6.5 * d);
         let mut o = Path::default();
@@ -91,6 +93,11 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
             let run = super::text::shape(vm, &q, &p2, None);
             r.text(&run, if back { cx + 14. * d } else { cx - 14. * d - run.width }, base - 0.6 * d, &p2);
         }
+    }
+    if vm.ext.fw.ui.bar == 0 && vm.ext.fw.ui.mic && dmg.t < h {
+        let mut o = Path::default();
+        o.oval(&Rect::new(w - 22. * d, 7. * d, w - 12. * d, 17. * d), true);
+        r.path(&o, &Paint { color: 0xff34_c759, flags: F_AA, ..Default::default() });
     }
     // a game has the whole screen: how many pictures there are stands in a corner of it
     if vm.ext.fw.ui.bar == 0 && vm.ext.fw.ui.meter && dmg.t < h {

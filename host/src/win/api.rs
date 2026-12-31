@@ -186,6 +186,7 @@ extern "system" {
     pub fn BitBlt(dc: H, x: i32, y: i32, w: i32, h: i32, from: H, sx: i32, sy: i32, op: u32) -> i32;
     pub fn GdiFlush() -> i32;
     pub fn CreateSolidBrush(c: u32) -> H;
+    pub fn Ellipse(dc: H, l: i32, t: i32, r: i32, b: i32) -> i32;
     pub fn DeleteObject(o: H) -> i32;
     pub fn SelectObject(dc: H, o: H) -> H;
     pub fn SetTextColor(dc: H, c: u32) -> u32;

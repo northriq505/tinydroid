@@ -34,6 +34,8 @@ struct State {
     clip: String, clip_img: u64, clip_img_path: String,
     /// a tray icon is there, for the balloons of app notifications (Tahap 2)
     tray: bool,
+    /// the microphone is on (Tahap 4a): a dot in the bar, and in the title
+    mic: bool,
     /// key mapping (Tahap 3): on, joystick on the right, mouse-look speed,
     /// moved key points (virtual key, percent x, percent y), keys held as
     /// fingers, WASD held, the joystick finger is down, mouse-look is held
@@ -47,7 +49,7 @@ static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false, map_on: false, joy_right: false, look_sens: 1.0, points: Vec::new(), mapped: Vec::new(), wasd: [false; 4], joy_down: false, look_down: false, look_at: (0., 0.), look_mouse: (0, 0), pad: None,
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false, mic: false, map_on: false, joy_right: false, look_sens: 1.0, points: Vec::new(), mapped: Vec::new(), wasd: [false; 4], joy_down: false, look_down: false, look_at: (0., 0.), look_mouse: (0, 0), pad: None,
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -347,6 +349,14 @@ unsafe fn draw_bar(dc: H) {
         FillRect(dc, &r, if t.hover == i as i32 { lit } else { dark });
         SetTextColor(dc, if i == 3 && !t.net { DIM } else { LIGHT });
         DrawTextW(dc, wide(n).as_ptr(), -1, &mut r, 0x8025);
+    }
+    if t.mic {
+        // a green dot at the left of the bar: the microphone is on
+        let green = CreateSolidBrush(0x59c734); // 0xBBGGRR
+        let old_pen = SelectObject(dc, green);
+        Ellipse(dc, 8, bar_top() + t.bar / 2 - 6, 20, bar_top() + t.bar / 2 + 6);
+        SelectObject(dc, old_pen);
+        DeleteObject(green);
     }
     SelectObject(dc, old);
     DeleteObject(dark);
@@ -1011,6 +1021,9 @@ pub fn asks() -> Vec<Ask> {
 /// The app has drawn itself.
 pub fn drawn() { s().drawn = true; }
 pub fn title(x: &str) { unsafe { SetWindowTextW(s().wnd, wide(x).as_ptr()); } }
+/// The microphone went on or off (Tahap 4a): the dot in the bar follows.
+pub fn mic(on: bool) { let t = s(); if t.mic != on { t.mic = on; if t.shown { bar_changed(); } } }
+pub fn mic_on() -> bool { s().mic }
 
 // ---- app notifications on the Windows desktop (Tahap 2): a tray balloon, which needs no registered app identity ----
 #[repr(C)]
@@ -1074,7 +1087,7 @@ pub fn say(q: &[&str]) { unsafe { ask(q, 0x30); } }
 /// The last message. Its window belongs to nobody, because the one of the device does not answer any more.
 pub fn farewell() { unsafe { ask(&[tr!("Tinydroid stopped because of an error."), crate::details()], 0x5_0030); } }
 /// The end. Libraries are not asked: some of them wait for threads that are gone already.
-pub fn quit() -> ! { tray_gone(); super::sound::stop(); end(0) }
+pub fn quit() -> ! { tray_gone(); super::mic::stop(); super::sound::stop(); end(0) }
 /// The same for a run without a window. At the end of a process Windows stops its threads first, and whoever waits for one of them afterwards fails.
 pub fn end(code: u32) -> ! { use std::io::Write; let _ = std::io::stdout().flush(); unsafe { TerminateProcess(GetCurrentProcess(), code); } std::process::exit(code as i32) }
 pub fn shown() -> bool { s().shown }
@@ -1172,6 +1185,7 @@ unsafe fn back(code: u32) -> H {
 /// Start the next process and hand the window over.
 pub fn next(args: &[String]) -> ! {
     let t = s();
+    super::mic::stop();
     super::sound::stop();
     let from = if t.shown { t.wnd } else { t.old };
     let exe = std::env::current_exe();

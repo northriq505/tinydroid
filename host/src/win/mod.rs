@@ -12,6 +12,7 @@ pub mod keep;
 pub mod keys;
 pub mod link;
 pub mod mem;
+pub mod mic;
 pub mod one;
 pub mod pad;
 pub mod page;

@@ -592,6 +592,12 @@ SMS
 Call logs
 Log panggilan
 
+Microphone
+Mikrofon
+
+microphone on
+mikrofon menyala
+
 Allow {0} to access your contacts?
 Izinkan {0} mengakses kontak?
 
@@ -603,6 +609,9 @@ Izinkan {0} mengirim dan melihat SMS?
 
 Allow {0} to access your phone call logs?
 Izinkan {0} mengakses log panggilan telepon?
+
+Allow {0} to record audio?
+Izinkan {0} merekam audio?
 
 Allow {0} to see which apps are used and when?
 Izinkan {0} melihat aplikasi mana yang dipakai dan kapan?

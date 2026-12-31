@@ -346,6 +346,15 @@ pub trait Host {
     fn listening(&self) -> bool { false }
     /// 48 kHz stereo, just played.
     fn audio(&mut self, _pcm: &[i16]) {}
+    /// Is there a microphone on this computer? (Tahap 4a: the Windows one,
+    /// lent to AudioRecord while an app records and has the permission.)
+    fn has_mic(&self) -> bool { false }
+    /// Open or close the microphone. It is opened only while an app records.
+    fn mic(&mut self, _on: bool) {}
+    /// What the microphone heard since last time, appended as 48 kHz stereo
+    /// i16. False: capture is not there (it failed, or it went away), so no
+    /// indicator may claim it is on.
+    fn mic_pcm(&mut self, _out: &mut Vec<i16>) -> bool { false }
     /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
     fn web(&mut self, _cmd: &str) -> bool { false }
     /// The next thing it has said: the number of a page, and a message of the DevTools protocol.
