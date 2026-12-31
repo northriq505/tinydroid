@@ -30,12 +30,14 @@ struct State {
     /// keys that are down, whether somebody writes text, whether the character of the last key is not wanted
     held: Vec<i32>, /* an input method works on something; where its list of words belongs, in points of the device */ half: bool, caret: [i32; 4], typing: bool, mute: bool,
     game: bool, how: u8, /* when the mouse has moved last and where, and whether one sees it */ mouse: (i32, i32), moved: Option<Instant>, gone: bool,
+    /* the text the clipboard of the device and of the computer last agreed on: whoever copies anew wins */
+    clip: String, clip_img: u64,
 }
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0,
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -412,14 +414,165 @@ fn code(a: usize, b: isize, typing: bool) -> i32 {
         0xbc => 55, 0xbe => 56, 0xbd => 69, 0xbb => 70, 0xba => 74, 0xde => 75, 0xdb => 71, 0xdd => 72, 0xdc => 73, 0xbf => 76, 0xc0 => 68, 0x6a => 155, 0x6b => 157, 0x6d => 156, 0x6e => 158, 0x6f => 154, _ => 0,
     }
 }
-fn paste() {
+/// What is on the clipboard of the computer, if it is text.
+fn clip_read() -> Option<String> {
     unsafe {
         // only one can have it open at a time, and many look at what was just copied
+        if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return None; }
+        let h = GetClipboardData(13); // CF_UNICODETEXT
+        let v = if h != 0 { let p = GlobalLock(h); if p.is_null() { None } else { let n = (0..1_000_000).take_while(|i| *p.add(*i) != 0).count(); let v = String::from_utf16_lossy(std::slice::from_raw_parts(p, n)); GlobalUnlock(h); Some(v) } } else { None };
+        CloseClipboard();
+        v
+    }
+}
+fn paste() {
+    if let Some(v) = clip_read() { if !v.is_empty() { s().input.push(In::Text(v)); return; } }
+    // a picture instead: seed it, then let the app paste it itself
+    if clip_seed_image() { let t = s(); t.input.push(In::Key(true, 47, 0x3000)); t.input.push(In::Key(false, 47, 0x3000)); }
+}
+/// A picture on the clipboard of the computer (Win+Shift+S and friends):
+/// width, height, pixels as 0xAARRGGBB, top row first.
+fn clip_read_image() -> Option<(usize, usize, Vec<u32>)> {
+    unsafe {
+        if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return None; }
+        let mut out = None;
+        for format in [17u32, 8] { // CF_DIBV5, CF_DIB
+            let h = GetClipboardData(format);
+            if h == 0 { continue; }
+            let (p, n) = (GlobalLock(h) as *const u8, GlobalSize(h));
+            if !p.is_null() && n >= 40 {
+                let d = std::slice::from_raw_parts(p, n);
+                let u32at = |i: usize| u32::from_le_bytes(d[i..i + 4].try_into().unwrap());
+                let (head, w, hh) = (u32at(0) as usize, u32at(4) as i32, u32at(8) as i32);
+                let (planes, bits, comp, used) = (u16::from_le_bytes(d[12..14].try_into().unwrap()), u16::from_le_bytes(d[14..16].try_into().unwrap()), u32at(16), u32at(32) as usize);
+                if (40..=124).contains(&head) && planes == 1 && (bits == 32 || bits == 24) && (comp == 0 || comp == 3) && w > 0 && hh != 0 && w <= 8192 && hh.abs() <= 8192 {
+                    let (w, h) = (w as usize, hh.unsigned_abs() as usize);
+                    let off = head + used * 4 + if comp == 3 && head == 40 { 12 } else { 0 };
+                    let stride = (w * bits as usize + 31) / 32 * 4;
+                    if off + stride * h <= n {
+                        let mut px = vec![0u32; w * h];
+                        for y in 0..h {
+                            let row = if hh > 0 { h - 1 - y } else { y };
+                            for x in 0..w {
+                                let i = off + row * stride + x * (bits as usize / 8);
+                                px[y * w + x] = 0xff00_0000 | (d[i + 2] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i] as u32;
+                            }
+                        }
+                        out = Some((w, h, px));
+                    }
+                }
+            }
+            if !p.is_null() { GlobalUnlock(h); }
+            if out.is_some() { break; }
+        }
+        CloseClipboard();
+        out
+    }
+}
+fn clip_hash(px: &[u32]) -> u64 { px.iter().fold(0xcbf29ce484222325u64, |a, p| (a ^ *p as u64).wrapping_mul(0x100000001b3)) }
+/// Put the computer's clipboard picture where the device can paste it:
+/// a PNG in Pictures, and a marker the clipboard service reads. True if
+/// there is a picture (new or already seeded).
+fn clip_seed_image() -> bool {
+    let Some((w, h, px)) = clip_read_image() else { return false };
+    let hash = clip_hash(&px) ^ ((w as u64) << 32 | h as u64);
+    if hash == s().clip_img { return true; }
+    let d = data();
+    if d.is_empty() { return false; }
+    let dir = format!("{d}\\storage\\emulated\\0\\Pictures");
+    if std::fs::create_dir_all(&dir).is_err() { return false; }
+    let png = tinydroid_core::gfx::image::encode_png(w, h, true, &|x, y| px[y * w + x]);
+    if std::fs::write(format!("{dir}\\clipboard.png"), png).is_err() { return false; }
+    let _ = std::fs::create_dir_all(format!("{d}\\data\\system"));
+    let _ = std::fs::write(format!("{d}\\data\\system\\clip-img"), "/storage/emulated/0/Pictures/clipboard.png");
+    let _ = std::fs::remove_file(format!("{d}\\data\\system\\clip"));
+    s().clip_img = hash;
+    s().clip = String::new();
+    true
+}
+/// The app copied a picture: it lies in data/system/clip-img-data, the
+/// clipboard of the computer gets it as a DIB.
+pub fn clip_set_image() {
+    let d = data();
+    let Ok(bytes) = std::fs::read(format!("{d}\\data\\system\\clip-img-data")) else { return };
+    let Some(b) = tinydroid_core::gfx::image::decode(&bytes, 1) else { return };
+    let (w, h) = (b.w.max(0) as usize, b.h.max(0) as usize);
+    if w == 0 || h == 0 || w > 8192 || h > 8192 { return; }
+    let px = b.px.borrow();
+    if px.len() < w * h * 4 { return; }
+    // RGBA rows, top first, become a bottom-up 32-bit DIB (BGRA)
+    let mut dib = Vec::with_capacity(40 + w * h * 4);
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&(w as i32).to_le_bytes());
+    dib.extend_from_slice(&(h as i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&[0u8; 24]);
+    let mut argb = vec![0u32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            argb[y * w + x] = 0xff00_0000 | (px[i] as u32) << 16 | (px[i + 1] as u32) << 8 | px[i + 2] as u32;
+        }
+    }
+    for y in (0..h).rev() { for x in 0..w { let p = argb[y * w + x]; dib.extend_from_slice(&[p as u8, (p >> 8) as u8, (p >> 16) as u8, 255]); } }
+    drop(px);
+    s().clip_img = clip_hash(&argb) ^ ((w as u64) << 32 | h as u64);
+    s().clip = String::new();
+    unsafe {
         if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return; }
-        let h = GetClipboardData(13);
-        if h != 0 { let p = GlobalLock(h); if !p.is_null() { let n = (0..100_000).take_while(|i| *p.add(*i) != 0).count(); let v = String::from_utf16_lossy(std::slice::from_raw_parts(p, n)); GlobalUnlock(h); s().input.push(In::Text(v)); } }
+        EmptyClipboard();
+        let handle = GlobalAlloc(0x0002, dib.len());
+        if handle != 0 {
+            let p = GlobalLock(handle) as *mut u8;
+            if !p.is_null() { std::ptr::copy_nonoverlapping(dib.as_ptr(), p, dib.len()); GlobalUnlock(handle); if SetClipboardData(8, handle) == 0 { GlobalFree(handle); } } else { GlobalFree(handle); }
+        }
         CloseClipboard();
     }
+}
+/// The app copied text (base64 of UTF-8, empty: it cleared it): the clipboard of the computer gets it too.
+pub fn clip_set(b64: &str) {
+    fn val(c: u8) -> Option<u32> { match c { b'A'..=b'Z' => Some((c - b'A') as u32), b'a'..=b'z' => Some((c - b'a' + 26) as u32), b'0'..=b'9' => Some((c - b'0' + 52) as u32), b'+' => Some(62), b'/' => Some(63), _ => None } }
+    let mut bytes = Vec::new();
+    let mut acc = 0u32;
+    let mut n = 0;
+    for c in b64.bytes() {
+        if c == b'=' { break; }
+        let Some(v) = val(c) else { return };
+        acc = acc << 6 | v;
+        n += 1;
+        if n == 4 { bytes.extend_from_slice(&[(acc >> 16) as u8, (acc >> 8) as u8, acc as u8]); acc = 0; n = 0; }
+    }
+    if n == 2 { bytes.push((acc >> 4) as u8); } else if n == 3 { bytes.extend_from_slice(&[(acc >> 10) as u8, (acc >> 2) as u8]); } else if n != 0 { return; }
+    let Ok(text) = String::from_utf8(bytes) else { return };
+    s().clip = text.clone();
+    unsafe {
+        if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return; }
+        EmptyClipboard();
+        if !text.is_empty() {
+            let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            let h = GlobalAlloc(0x0002, w.len() * 2); // GMEM_MOVEABLE
+            if h != 0 {
+                let p = GlobalLock(h) as *mut u16;
+                if !p.is_null() { std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len()); GlobalUnlock(h); if SetClipboardData(13, h) == 0 { GlobalFree(h); } } else { GlobalFree(h); }
+            }
+        }
+        CloseClipboard();
+    }
+}
+/// The window has the focus again: what was copied on the computer meanwhile goes to the device,
+/// so its Paste menu offers it. What the app itself copied last is not overwritten.
+fn clip_seed() {
+    if clip_seed_image() { return; }
+    let Some(v) = clip_read() else { return };
+    if v == s().clip && s().clip_img == 0 { return; }
+    s().clip = v.clone();
+    s().clip_img = 0;
+    let d = data();
+    if d.is_empty() { return; }
+    let _ = std::fs::create_dir_all(format!("{d}\\data\\system"));
+    let _ = std::fs::remove_file(format!("{d}\\data\\system\\clip-img"));
+    let _ = std::fs::write(format!("{d}\\data\\system\\clip"), v);
 }
 unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
     let t = s();
@@ -507,6 +660,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.up { bar_changed(); t.up = false; } return 0; }
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
+        0x07 => { clip_seed(); return 0; }
         0x08 => { release(); return 0; }
         0x205 | 0x20c => { key(4); return if m == 0x20c { 1 } else { 0 }; }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well

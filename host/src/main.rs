@@ -8,6 +8,7 @@
 macro_rules! eprintln { ($($a:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($a)*); }} }
 macro_rules! println { ($($a:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stdout(), $($a)*); }} }
 mod own;
+mod profile;
 mod old;
 mod ahead;
 mod parts;
@@ -373,7 +374,15 @@ fn stress(m: &mut Machine, data: &str) {
     if let Ok(k) = std::env::var("TINYDROID_SLICE") { m.vm.slice = k.parse().unwrap_or(0); }
     m.vm.steady = skipped() != 0;
 }
+/// What this app alone gets (profile.rs), laid over the defaults.
+fn profiled(o: &mut Opt) {
+    let Some(pkg) = o.open.as_deref().and_then(profile::package) else { return };
+    let given: Vec<String> = std::env::args().filter(|a| a.starts_with("--")).collect();
+    let given: Vec<&str> = given.iter().map(|a| a.as_str()).collect();
+    profile::apply(&o.data, &pkg, &mut o.cfg, &given);
+}
 fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
+    profiled(&mut o);
     if std::env::var("TINYDROID_CLOCK").map_or(false, |v| v == "work") { SKIPPED.store(1_000_000_000, std::sync::atomic::Ordering::Relaxed); }
     if let Ok(k) = std::env::var("TINYDROID_WROTE") { disk::resume(&k); }
     // (the settings lie in its folder)
@@ -886,6 +895,8 @@ fn window_first(o: &mut Opt) -> Result<(), String> {
     if o.quiet == 4 { o.quiet = 5; }
     if o.cfg.net { o.cfg.net = disk::text(format!("{d}\\network")).map_or(true, |s| s.trim() != "0"); }
     if !std::env::args().any(|a| a == "--size") { let (x, y, z) = w::fit(); o.cfg.w = x; o.cfg.h = y; if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = z; } }
+    // the app's own profile wins over the fit above and the network switch file (profile.rs)
+    profiled(o);
     if let Some((x, y, z)) = sharp(o, &d) { o.cfg.w = x; o.cfg.h = y; o.cfg.dpi = z; }
     w::open(o.cfg.w, o.cfg.h, o.cfg.net);
     w::dots(o.cfg.dpi);
@@ -961,6 +972,16 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Event::Other(s) if s.starts_with("fps ") => w::fps(s[4..].parse().unwrap_or(0)),
                 Event::Other(s) if s.starts_with("full ") => w::full(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("typing ") => w::typing(s.ends_with('1')),
+                Event::Other(s) if s == "clip" || s.starts_with("clip ") => w::clip_set(s[4..].trim()),
+                Event::Other(s) if s == "clipimg" => w::clip_set_image(),
+                Event::Other(s) if s.starts_with("shortcut ") => {
+                    let v: Vec<&str> = s[9..].split('\t').collect();
+                    if v.len() == 3 {
+                        let d = std::env::var("TINYDROID_DATA").unwrap_or_else(|_| o.data.clone());
+                        let t: String = match os::shortcut::make(&d, v[0], v[1], v[2]) { Ok(_) => tr!("The shortcut is on the Desktop.").into(), Err(e) => tr!("The shortcut could not be made: {0}", e) };
+                        tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4000);
+                    }
+                }
                 Event::Other(s) if s.starts_with("caret ") => { let v: Vec<i32> = s.split(' ').filter_map(|n| n.parse().ok()).collect(); if let [l, t, r, b] = v[..] { w::caret(l, t, r, b); } }
                 Event::Other(s) if s.starts_with("chosen ") => w::chosen(match &s[7..] { "on" => 1, "off" => 2, _ => 0 }),
                 Event::Other(s) if s.starts_with("reveal ") => if let Some(p) = outside(&o.data, &o.share, &s[7..]) { w::explore(&p) },

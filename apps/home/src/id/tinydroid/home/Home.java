@@ -142,9 +142,69 @@ public class Home extends Activity {
         l.add(tr("Open"));
         l.add(tr("Clear data"));
         if (!a.system) l.add(tr("Uninstall"));
+        l.add(tr("Desktop shortcut"));
+        l.add(tr("Profile"));
         new AlertDialog.Builder(this).setTitle(a.label + " " + a.version).setItems(l.toArray(new String[0]), (d, i) -> {
-            if (i == 0) open(a); else if (i == 1) { Apps.clear(a); Toast.makeText(this, tr("Cleared the data of {0}", a.label), 0).show(); } else { Apps.remove(a); reload(); }
+            String what = l.get(i);
+            if (what.equals(tr("Open"))) open(a);
+            else if (what.equals(tr("Clear data"))) { Apps.clear(a); Toast.makeText(this, tr("Cleared the data of {0}", a.label), 0).show(); }
+            else if (what.equals(tr("Uninstall"))) { Apps.remove(a); reload(); }
+            else if (what.equals(tr("Desktop shortcut"))) Sys.host("shortcut " + a.pkg + "\t" + a.label.replace('\t', ' ') + "\t" + a.file);
+            else profile(a);
         }).show();
+    }
+
+    // ---- what one app gets that the others do not (host/src/profile.rs) ----
+    static final java.io.File PROFILES = new java.io.File("/data/system/profiles");
+    static Map<String, String> profileOf(String pkg) {
+        Map<String, String> m = new LinkedHashMap<>();
+        try {
+            for (String line : new String(java.nio.file.Files.readAllBytes(PROFILES.toPath()), "UTF-8").split("\n")) {
+                String[] w = line.trim().split("\\s+");
+                if (w.length > 0 && w[0].equals(pkg)) for (int i = 1; i < w.length; i++) { int e = w[i].indexOf('='); if (e > 0) m.put(w[i].substring(0, e), w[i].substring(e + 1)); }
+            }
+        } catch (Exception e) { }
+        return m;
+    }
+    static void profileSave(String pkg, Map<String, String> m) {
+        try {
+            List<String> lines = new ArrayList<>();
+            if (PROFILES.exists()) for (String line : new String(java.nio.file.Files.readAllBytes(PROFILES.toPath()), "UTF-8").split("\n")) if (!line.trim().isEmpty() && !line.trim().split("\\s+")[0].equals(pkg)) lines.add(line.trim());
+            if (!m.isEmpty()) {
+                StringBuilder b = new StringBuilder(pkg);
+                for (Map.Entry<String, String> e : m.entrySet()) b.append(' ').append(e.getKey()).append('=').append(e.getValue());
+                lines.add(b.toString());
+            }
+            PROFILES.getParentFile().mkdirs();
+            java.nio.file.Files.write(PROFILES.toPath(), (String.join("\n", lines) + "\n").getBytes("UTF-8"));
+        } catch (Exception e) { }
+    }
+    /** Plain list, tap to change: the value is what the next start of the app gets. */
+    void profile(Apps.App a) {
+        final Map<String, String> m = profileOf(a.pkg);
+        final String[][] rows = {
+            { "budget", tr("Memory budget"), "50", "100", "200", "400" },
+            { "dpi", tr("Density (dpi)"), null, "240", "320", "400" },
+            { "landscape", tr("Landscape"), null, "1", "0" },
+            { "net", tr("Network"), null, "1", "0" },
+            { "fps", tr("Frames per second"), null, "30", "60" },
+        };
+        List<String> l = new ArrayList<>();
+        for (String[] r : rows) {
+            String v = m.get(r[0]);
+            String shown = v == null ? tr("default") : r[0].equals("landscape") || r[0].equals("net") ? (v.equals("1") ? tr("on") : tr("off")) : r[0].equals("budget") ? v + " MB" : v;
+            l.add(r[1] + ": " + shown);
+        }
+        new AlertDialog.Builder(this).setTitle(a.label + " — " + tr("Profile")).setItems(l.toArray(new String[0]), (d, i) -> {
+            String[] r = rows[i];
+            String cur = m.get(r[0]);
+            int at = -1;
+            for (int k = 2; k < r.length; k++) if (r[k] == null ? cur == null : r[k].equals(cur)) at = k;
+            String next = at < 2 ? r[2] : r[2 + (at - 1) % (r.length - 2)];
+            if (next == null) m.remove(r[0]); else m.put(r[0], next);
+            profileSave(a.pkg, m);
+            profile(a);
+        }).setNegativeButton(tr("Done"), null).show();
     }
 
     /** Four columns of apps, drawn by one view. */
