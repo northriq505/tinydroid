@@ -35,7 +35,6 @@ pub const S_LNK: u32 = 0o120000;
 const S_PIPE: u32 = 0o010000;
 const S_SOCK: u32 = 0o140000;
 
-#[derive(Clone, Copy, Default, Debug)]
 /// Device numbers (st_dev) of the filesystems an app can tell apart.
 /// They must differ: WhatsApp refuses to send a media file whose st_dev
 /// equals /proc's, calling it a proc-filesystem share.
