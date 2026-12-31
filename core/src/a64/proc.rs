@@ -1055,9 +1055,9 @@ fn stat_path_(vm: &mut Vm, path: &str, follow: bool) -> Result<Stat, i32> {
         if let Some(f) = numbered(&p) { return vm.ext.files.fstat(f).map_err(|_| 2); }
         // numbers no real file can have: the linker tells libraries apart by them
         let ino = p.bytes().fold(1u64 << 48, |h, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 48);
-        if folder(vm, &p).is_some() { return Ok(Stat { mode: S_DIR | 0o555, size: 0, mtime: 0, ino, nlink: 2 , dev: DEV_DATA}); }
+        if folder(vm, &p).is_some() { return Ok(Stat { mode: S_DIR | 0o555, size: 0, mtime: 0, ino, nlink: 2 , dev: dev_of(&p)}); }
         if p.starts_with("/dev/") { return vm.ext.files.stat(&p, follow); }
-        return proc_file(vm, &p).map(|_| Stat { mode: S_REG | 0o444, size: 0, mtime: 0, ino, nlink: 1 , dev: DEV_DATA}).ok_or(2);
+        return proc_file(vm, &p).map(|_| Stat { mode: S_REG | 0o444, size: 0, mtime: 0, ino, nlink: 1 , dev: dev_of(&p)}).ok_or(2);
     }
     hosts(vm, path);
     if tool(vm, path) { return vm.ext.files.stat(TOOLS, follow).map(|s| Stat { mode: S_REG | 0o755, ..s }); }

@@ -427,7 +427,7 @@ pub fn register(n: &mut Nats) {
     n.n("strsignal", |vm, a| { let s = format!("Signal {}", a.i(1)); Ok(vm.str_new(&s) as u64) });
     n.n("gai_strerror", |vm, a| Ok(vm.str_new(match a.i(1) { 2 => "Temporary failure in name resolution", 5 => "ai_family not supported", 8 => "hostname nor servname provided, or not known", _ => "No address associated with hostname" }) as u64));
     n.n("statvfs", |vm, a| { let p = path(vm, a.r(1))?; Ok(statvfs(vm, dev_of(&p), &p) as u64) });
-    n.n("fstatvfs", |vm, a| { let fd = fd_int(vm, a.r(1)); let dev = vm.ext.files.fstat(fd).map_or(DEV_DATA, |s| s.dev); let p = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); Ok(statvfs(vm, dev, &format!("fd {fd} {p}")) as u64) });
+    n.n("fstatvfs", |vm, a| { let fd = fd_int(vm, a.r(1)); let p = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let dev = vm.ext.files.fstat(fd).map_or_else(|_| dev_of(&p), |s| s.dev); Ok(statvfs(vm, dev, &format!("fd {fd} {p}")) as u64) });
     n.n("getxattr", |vm, a| {
         let (p, name) = (vm.str_get(a.r(1)), vm.str_get(a.r(2)));
         match attribute(vm, &p, &name, true) { Ok(v) => Ok(vm.arr_bytes(format!("{v}\0").as_bytes()) as u64), Err(x) => errno(vm, "getxattr", x) }
