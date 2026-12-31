@@ -176,7 +176,7 @@ public final class Misc {
             String root = "/storage/emulated/0/";
             if (!path.startsWith(root)) return android.net.Uri.fromFile(new File(path));
             try {
-                android.content.ContentResolver r = Boot.thread.getSystemContext().getContentResolver();
+                android.content.ContentResolver r = ((android.content.Context) Boot.thread.getSystemContext()).getContentResolver();
                 android.net.Uri all = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
                 try (android.database.Cursor c = r.query(all, new String[] { "_id" }, "_data=?", new String[] { path }, null)) {
                     if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(all, c.getLong(0));
@@ -197,7 +197,7 @@ public final class Misc {
             int i = s.indexOf("primary:");
             if (i >= 0) return new File("/storage/emulated/0", s.substring(i + 8));
             if ("file".equals(u.getScheme())) return new File(u.getPath());
-            if (Store.MEDIA.equals(u.getAuthority())) try (android.database.Cursor c = Boot.thread.getSystemContext().getContentResolver().query(u, new String[] { "_data" }, null, null, null)) {
+            if (Store.MEDIA.equals(u.getAuthority())) try (android.database.Cursor c = ((android.content.Context) Boot.thread.getSystemContext()).getContentResolver().query(u, new String[] { "_data" }, null, null, null)) {
                 if (c != null && c.moveToFirst() && c.getString(0) != null) return new File(c.getString(0));
             } catch (Exception e) { }
             return null;
