@@ -936,7 +936,7 @@ fn stat_out(p: u64, s: &Stat, uid: u32) {
     let b = sl(p, 128);
     b.fill(0);
     let (sec, ns) = ((s.mtime / 1000) as u64, (s.mtime % 1000) as u64 * 1_000_000);
-    w64(p, 1); w64(p + 8, s.ino); w32(p + 16, s.mode); w32(p + 20, s.nlink); w32(p + 24, uid); w32(p + 28, uid); w64(p + 48, s.size); w32(p + 56, 4096); w64(p + 64, (s.size + 511) / 512);
+    w64(p, s.dev); w64(p + 8, s.ino); w32(p + 16, s.mode); w32(p + 20, s.nlink); w32(p + 24, uid); w32(p + 28, uid); w64(p + 48, s.size); w32(p + 56, 4096); w64(p + 64, (s.size + 511) / 512);
     for k in 0..3 { w64(p + 72 + k * 16, sec); w64(p + 80 + k * 16, ns); }
 }
 /// struct statx (256 bytes): mask, blksize, attributes, nlink, uid, gid,
@@ -950,7 +950,7 @@ fn statx_out(p: u64, s: &Stat, uid: u32) {
     let b = sl(p, 256); b[28..30].copy_from_slice(&(s.mode as u16).to_le_bytes());
     w64(p + 32, s.ino); w64(p + 40, s.size); w64(p + 48, (s.size + 511) / 512);
     for k in 0..4 { w64(p + 64 + k * 16, sec); w32(p + 72 + k * 16, ns as u32); }
-    w32(p + 136, 1);
+    w32(p + 136, (s.dev >> 8) as u32); w32(p + 140, (s.dev & 0xff) as u32);
 }
 fn path_at(vm: &mut Vm, dir: i32, p: u64) -> String {
     let s = unsafe { cstr(p) };
@@ -1037,11 +1037,17 @@ fn numbered(p: &str) -> Option<i32> { p.strip_prefix("/proc/self/fd/")?.parse().
 fn running(vm: &mut Vm) -> String { let e = proc_link(vm, "/proc/self/exe").unwrap(); if e == hle::APP { vm.ext.files.synth.entry(e.clone()).or_insert_with(|| std::rc::Rc::new(exe(&[]))); } e }
 /// `stat` that also knows the generated files.
 pub fn stat_path(vm: &mut Vm, path: &str, follow: bool) -> Result<Stat, i32> {
+    let r = stat_path_(vm, path, follow);
+    // a generated file lives on its own filesystem, not on the storage:
+    // apps tell /proc from real files by st_dev (WhatsApp send check)
+    match r { Ok(mut s) if made(path) && numbered(&own(vm, &norm(path))).is_none() => { s.dev = dev_of(path); Ok(s) } r => r }
+}
+fn stat_path_(vm: &mut Vm, path: &str, follow: bool) -> Result<Stat, i32> {
     if made(path) {
         let p = own(vm, &norm(path));
         // who asks about the link itself reads it only when it is one, and goes on without checking when it is not (Dart)
         if let Some(l) = proc_link(vm, &p) {
-            if !follow { return Ok(Stat { mode: S_LNK | 0o777, size: l.len() as u64, mtime: 0, ino: 1 << 48 | 2, nlink: 1 }); }
+            if !follow { return Ok(Stat { mode: S_LNK | 0o777, size: l.len() as u64, mtime: 0, ino: 1 << 48 | 2, nlink: 1 , dev: DEV_DATA}); }
             // the same file as the one that it leads to: realpath compares them (.NET)
             if p == "/proc/self/exe" { let e = running(vm); return vm.ext.files.stat(&e, true); }
         }
@@ -1049,9 +1055,9 @@ pub fn stat_path(vm: &mut Vm, path: &str, follow: bool) -> Result<Stat, i32> {
         if let Some(f) = numbered(&p) { return vm.ext.files.fstat(f).map_err(|_| 2); }
         // numbers no real file can have: the linker tells libraries apart by them
         let ino = p.bytes().fold(1u64 << 48, |h, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 48);
-        if folder(vm, &p).is_some() { return Ok(Stat { mode: S_DIR | 0o555, size: 0, mtime: 0, ino, nlink: 2 }); }
+        if folder(vm, &p).is_some() { return Ok(Stat { mode: S_DIR | 0o555, size: 0, mtime: 0, ino, nlink: 2 , dev: DEV_DATA}); }
         if p.starts_with("/dev/") { return vm.ext.files.stat(&p, follow); }
-        return proc_file(vm, &p).map(|_| Stat { mode: S_REG | 0o444, size: 0, mtime: 0, ino, nlink: 1 }).ok_or(2);
+        return proc_file(vm, &p).map(|_| Stat { mode: S_REG | 0o444, size: 0, mtime: 0, ino, nlink: 1 , dev: DEV_DATA}).ok_or(2);
     }
     hosts(vm, path);
     if tool(vm, path) { return vm.ext.files.stat(TOOLS, follow).map(|s| Stat { mode: S_REG | 0o755, ..s }); }

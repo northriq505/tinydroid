@@ -73,7 +73,7 @@ impl Links {
     fn under<'a>(&'a self, d: &str) -> impl Iterator<Item = &'a String> + 'a { let d = format!("{}/", d.trim_end_matches('/')); self.map.range(d.clone()..).map(|x| x.0).take_while(move |p| p.starts_with(&d)) }
     pub fn any_in(&self, d: &str) -> bool { self.under(d).next().is_some() }
     pub fn list(&self, d: &str) -> Vec<String> { let n = d.trim_end_matches('/').len() + 1; self.under(d).map(|p| &p[n..]).filter(|n| !n.contains('/')).map(|n| n.to_string()).collect() }
-    pub fn stat(&self, p: &str) -> Option<Stat> { let t = self.map.get(p)?; Some(Stat { mode: S_LNK | 0o777, size: t.len() as u64, mtime: 0, ino: p.bytes().fold(1 << 50, |h: u64, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 50), nlink: 1 }) }
+    pub fn stat(&self, p: &str) -> Option<Stat> { let t = self.map.get(p)?; Some(Stat { mode: S_LNK | 0o777, size: t.len() as u64, mtime: 0, ino: p.bytes().fold(1 << 50, |h: u64, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 50), nlink: 1 , dev: DEV_DATA}) }
     pub fn add(&mut self, fs: &mut dyn Fs, p: &str, to: &str) -> Result<(), i32> {
         if p.contains(['\0', '\n']) || to.contains(['\0', '\n']) { return Err(EINVAL); }
         self.note(fs, &format!("{p}\0{to}\n"))?;

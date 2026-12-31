@@ -90,7 +90,7 @@ fn stat_obj(vm: &mut Vm, s: Stat) -> Ref {
     let me = vm.ext.uid() as u64;
     let c = vm.boot("Landroid/system/StructStat;");
     let o = vm.heap.new_obj(c);
-    for (n, v) in [("st_dev", 1u64), ("st_ino", s.ino), ("st_mode", s.mode as u64), ("st_nlink", s.nlink as u64), ("st_uid", me), ("st_gid", me), ("st_size", s.size), ("st_blksize", 4096), ("st_blocks", (s.size + 511) / 512),
+    for (n, v) in [("st_dev", s.dev), ("st_ino", s.ino), ("st_mode", s.mode as u64), ("st_nlink", s.nlink as u64), ("st_uid", me), ("st_gid", me), ("st_size", s.size), ("st_blksize", 4096), ("st_blocks", (s.size + 511) / 512),
         ("st_mtime", (s.mtime / 1000) as u64), ("st_atime", (s.mtime / 1000) as u64), ("st_ctime", (s.mtime / 1000) as u64), ("st_atim", t as u64), ("st_mtim", t as u64), ("st_ctim", t as u64)] { vm.set_field(o, n, v); }
     o
 }
