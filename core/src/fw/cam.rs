@@ -199,6 +199,11 @@ fn state(vm: &Vm) -> i32 {
 
 // ---- CameraMetadataNative: tags and types ----
 // TYPE_BYTE 0, TYPE_INT32 1, TYPE_FLOAT 2, TYPE_INT64 3, TYPE_DOUBLE 4, TYPE_RATIONAL 5
+// Stream configurations are int32 quadruples (format, width, height,
+// input); only the durations beside them are int64. Marking the
+// configurations int64 makes the framework throw "no marshaler for
+// StreamConfiguration and TYPE_INT64", and WhatsApp then finds no
+// front camera at all.
 const KEYS: &[(&str, i32)] = &[
     // characteristics
     ("android.colorCorrection.availableAberrationModes", 1), ("android.control.aeAvailableAntibandingModes", 1),
@@ -230,7 +235,7 @@ const KEYS: &[(&str, i32)] = &[
     ("android.scaler.availableFormats", 1), ("android.scaler.availableJpegMinDurations", 3),
     ("android.scaler.availableJpegSizes", 1), ("android.scaler.availableMaxDigitalZoom", 2),
     ("android.scaler.availableProcessedMinDurations", 3), ("android.scaler.availableProcessedSizes", 1),
-    ("android.scaler.availableStreamConfigurations", 3), ("android.scaler.availableMinFrameDurations", 3),
+    ("android.scaler.availableStreamConfigurations", 1), ("android.scaler.availableMinFrameDurations", 3),
     ("android.scaler.availableStallDurations", 3), ("android.scaler.croppingType", 0),
     ("android.scaler.availableRotateAndCropModes", 1),
     ("android.sensor.info.activeArraySize", 1), ("android.sensor.info.sensitivityRange", 1),
@@ -451,5 +456,11 @@ mod tests {
             assert_eq!(name_of(tag_of(name)), Some(*name), "{name}");
         }
         assert_ne!(tag_of("android.lens.facing"), tag_of("android.sensor.orientation"));
+    }
+    #[test]
+    fn stream_configurations_are_int32() {
+        assert_eq!(type_of("android.scaler.availableStreamConfigurations"), 1);
+        assert_eq!(type_of("android.scaler.availableMinFrameDurations"), 3);
+        assert_eq!(type_of("android.scaler.availableStallDurations"), 3);
     }
 }
