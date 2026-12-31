@@ -600,3 +600,36 @@ mod tests {
         assert_eq!(out[0], [7, -7]);
     }
 }
+
+/// A recording without Java, for OpenSL ES (a64/sound.rs): the same
+/// microphone and resampler as AudioRecord, taken a buffer at a time.
+pub struct Ear(Rc<RefCell<Rec>>);
+impl Ear {
+    pub fn new(vm: &mut Vm, rate: u32, ch: u32, fmt: u32) -> Ear {
+        let r = Rc::new(RefCell::new(Rec { rate, ch: ch.max(1), fmt, cap: rate as usize, on: false, q: VecDeque::new(), part: 0., last: [0; 2], before: [0; 2], have: false, pos: 0, marker: 0, period: 0, peer: 0, session: 0, device: 2, dir: 0, field: 0. }));
+        vm.ext.fw.audio.recs.push(r.clone());
+        Ear(r)
+    }
+    pub fn run(&self, vm: &mut Vm, on: bool) {
+        { let mut x = self.0.borrow_mut(); if on && !x.on { x.q.clear(); x.part = 0.; x.have = false; } x.on = on; }
+        if on && !vm.ext.fw.audio.mic_on { vm.ext.fw.audio.mic_dead = false; }
+        mic_follow(vm);
+    }
+    pub fn on(&self) -> bool { self.0.borrow().on }
+    pub fn pos(&self) -> u64 { self.0.borrow().pos }
+    /// Up to `want` frames; fewer when the microphone has not said that
+    /// much yet. Silence is never invented here: the caller waits.
+    pub fn take(&self, vm: &mut Vm, want: usize) -> Vec<[i16; 2]> {
+        capture(vm);
+        let mut out = Vec::new();
+        let mut x = self.0.borrow_mut();
+        if x.on { x.emit(want, &mut out); }
+        out
+    }
+    pub fn clear(&self) { let mut x = self.0.borrow_mut(); x.q.clear(); x.part = 0.; x.have = false; }
+    pub fn close(self, vm: &mut Vm) {
+        self.0.borrow_mut().on = false;
+        vm.ext.fw.audio.recs.retain(|x| !Rc::ptr_eq(x, &self.0));
+        mic_follow(vm);
+    }
+}

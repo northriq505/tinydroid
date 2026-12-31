@@ -4,7 +4,7 @@
 //! is one function of this file: it waits, goes on in the application's callback, and comes back behind it.
 use super::hle::*;
 use super::proc::*;
-use crate::fw::audio::Voice;
+use crate::fw::audio::{Ear, Voice};
 use crate::vm::*;
 use std::collections::{HashMap, VecDeque};
 
@@ -33,6 +33,8 @@ struct Player {
     room: Option<VecDeque<(u64, usize)>>, rest: Vec<i16>,
     // AAudio: the callback fills `buf` with `burst` frames
     a: bool, state: i32, burst: u32, buf: Vec<u8>, cap: u32, fmt: u32, ch: u32, base: u64, busy: bool,
+    // an OpenSL ES recorder: the microphone, buffers waiting to be filled
+    ear: Option<Ear>,
 }
 fn player(h: u64) -> &'static mut Player { unsafe { &mut *(h as usize as *mut Player) } }
 fn stub(vm: &mut Vm, n: &str) -> u64 { vm.proc().stubs + id(n).unwrap() as u64 * 8 }
@@ -107,6 +109,34 @@ fn turn(vm: &mut Vm, c: &mut Ctx) -> NRes {
         return Ok(h);
     }
     if !p.on { return sleep(vm, u64::MAX); }
+    if p.ear.is_some() {
+        // fill the oldest waiting buffer whole, then tell the application;
+        // until the microphone has said that much, wait a little
+        let Some(&(at, n)) = p.room.as_ref().and_then(|r| r.front()) else { return sleep(vm, u64::MAX) };
+        let frames = n / p.frame.max(1) as usize;
+        let got = p.ear.as_ref().unwrap().take(vm, frames);
+        if got.len() < frames {
+            // put back what was taken is not possible; it is kept in rest
+            // as interleaved samples for the next try
+            for f in &got { p.rest.push(f[0]); if p.ch > 1 { p.rest.push(f[1]); } }
+            if p.rest.len() / p.ch.max(1) as usize >= frames {
+                // enough gathered across waits: fall through with rest
+            } else { return sleep(vm, now + 5_000_000); }
+        } else {
+            for f in &got { p.rest.push(f[0]); if p.ch > 1 { p.rest.push(f[1]); } }
+        }
+        let take = (frames * p.ch.max(1) as usize).min(p.rest.len());
+        unsafe { std::ptr::copy_nonoverlapping(p.rest.as_ptr() as *const u8, at as usize as *mut u8, take * 2); }
+        p.rest.drain(..take);
+        if let Some(r) = &mut p.room { r.pop_front(); }
+        p.done += 1;
+        if p.call == 0 { return sleep(vm, now); }
+        (c.cpu.x[1], c.cpu.x[30]) = (p.user, p.call);
+        c.tail = stub(vm, "<sound turn>");
+        p.inside = true;
+        vm.t().wake_at = u64::MAX;
+        return Ok(p.itf);
+    }
     if let (Some(room), Some(t)) = (&mut p.room, &mut p.tune) {
         let Some(&(at, n)) = room.front() else { return sleep(vm, u64::MAX) };
         let mut out = vec![];
@@ -182,11 +212,11 @@ fn turn(vm: &mut Vm, c: &mut Ctx) -> NRes {
 // ---- OpenSL ES ----
 const NO: u64 = 12; // SL_RESULT_FEATURE_UNSUPPORTED
 /// An object is a block with a pointer to its functions, its kind, and what is behind it.
-const ENGINE: u64 = 1; const MIX: u64 = 2; const PLAYER: u64 = 3;
+const ENGINE: u64 = 1; const MIX: u64 = 2; const PLAYER: u64 = 3; const RECORDER: u64 = 4;
 /// The functions of an interface in the order of its table; the names here are only ours.
 const TABLES: &[(&str, &[&str])] = &[
     ("SL_IID_OBJECT", &["Realize", "Resume", "GetState", "GetInterface", "RegisterCallback", "AbortAsync", "Destroy", "SetPriority", "GetPriority", "SetLoss"]),
-    ("SL_IID_ENGINE", &["no", "no", "CreateAudioPlayer", "no", "no", "no", "no", "CreateOutputMix", "no", "no", "zero1", "no", "zero0", "no", "zero1"]),
+    ("SL_IID_ENGINE", &["no", "no", "CreateAudioPlayer", "CreateAudioRecorder", "no", "no", "no", "CreateOutputMix", "no", "no", "zero1", "no", "zero0", "no", "zero1"]),
     ("SL_IID_PLAY", &["SetPlayState", "GetPlayState", "GetDuration", "GetPosition", "PlayCallback", "SetMask", "GetMask", "yes", "yes", "zero0", "yes", "zero0"]),
     ("SL_IID_BUFFERQUEUE", &["Enqueue", "Clear", "QueueState", "QueueCallback"]),
     ("SL_IID_VOLUME", &["SetLevel", "GetLevel", "GetMax", "SetMute", "GetMute", "yes", "zero0", "SetPan", "GetPan"]),
@@ -195,6 +225,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("SL_IID_EFFECTSEND", &["yes", "zero1", "yes", "zero0", "yes", "zero1"]),
     ("SL_IID_SEEK", &["SetPosition", "SetLoop", "zero0"]),
     ("SL_IID_METADATAEXTRACTION", &["MetaCount", "MetaKeySize", "MetaKey", "MetaValueSize", "MetaValue", "yes", "yes"]),
+    ("SL_IID_RECORD", &["SetRecordState", "GetRecordState", "yes", "GetRecordPosition", "RecordCallback", "SetMask", "GetMask", "yes", "yes", "zero0", "yes", "zero0"]),
     ("SL_IID_PREFETCHSTATUS", &["Enough", "Full", "yes", "yes", "zero0", "yes", "zero0"]),
 ];
 /// Data of libOpenSLES: `SL_IID_PLAY` and its like are pointers, so each gets something to point at.
@@ -264,10 +295,11 @@ pub fn functions(r: &mut dyn Table) {
         Ok(0)
     });
     r.f("<sl Destroy>", |vm, c| {
-        if r64(x!(c, 0) + 8) != PLAYER { return Ok(0); }
+        if !matches!(r64(x!(c, 0) + 8), PLAYER | RECORDER) { return Ok(0); }
         let p = of(c);
         if let Some(t) = settle(vm, c, p) { return Err(t); }
         if let Some(v) = p.voice.take() { v.close(vm); }
+        if let Some(e) = p.ear.take() { e.close(vm); }
         if let Some(t) = p.tune.take() { t.close(vm); }
         p.dead = true;
         // without a thread nobody else looks at it
@@ -314,6 +346,39 @@ pub fn functions(r: &mut dyn Table) {
         w64(out, e);
         Ok(0)
     });
+    r.f("<sl CreateAudioRecorder>", |vm, c| {
+        // (engine, out, source, sink, interfaces, required)
+        let (out, sink) = (x!(c, 1), x!(c, 3));
+        w64(out, 0);
+        // the same gate as AudioRecord: permission granted and a microphone
+        let pkg = vm.ext.fw.pkg.clone();
+        let granted = !pkg.is_empty() && vm.ext.files.slurp(&format!("/data/system/grants/{pkg}")).map_or(false, |b| String::from_utf8_lossy(&b).lines().any(|l| l.trim() == "android.permission.RECORD_AUDIO"));
+        if !granted || !vm.host.has_mic() { return Ok(11); }
+        if sink == 0 { return Ok(2); }
+        let (loc, f) = (r64(sink), r64(sink + 8));
+        if loc == 0 || f == 0 || !matches!(r32(loc), 6 | 0x8000_07bd) || !matches!(r32(f), 2 | 4) { return Ok(9); }
+        let (ch, rate, bits) = (r32(f + 4), r32(f + 8) / 1000, r32(f + 12));
+        if !(1..=2).contains(&ch) || !(4000..=192_000).contains(&rate) || bits != 16 { return Ok(9); }
+        let ear = Ear::new(vm, rate, ch, 2);
+        let p = Player { ear: Some(ear), room: Some(VecDeque::new()), rate, ch, speed: 1000, frame: ch * 2, ..Default::default() };
+        let h = crate::handle(p);
+        let e = face(vm, "SL_IID_OBJECT", RECORDER, h).unwrap();
+        w64(out, e);
+        vm.log(4, "OpenSLES", "recorder created");
+        Ok(0)
+    });
+    r.f("<sl SetRecordState>", |vm, c| {
+        let (p, s, h) = (of(c), x!(c, 1) as u32, r64(x!(c, 0) + 16));
+        p.on = s == 3;
+        p.head = s == 1;
+        if let Some(e) = &p.ear { e.run(vm, p.on); }
+        if p.on && !p.asked { p.asked = true; return start_thread(vm, c, h); }
+        wake(vm, p);
+        Ok(0)
+    });
+    r.f("<sl GetRecordState>", |_, c| { let p = of(c); w32(x!(c, 1), if p.on { 3 } else if p.head { 1 } else { 2 }); Ok(0) });
+    r.f("<sl GetRecordPosition>", |_, c| { let p = of(c); let n = p.ear.as_ref().map_or(0, |e| e.pos()); w32(x!(c, 1), (n * 1000 / p.rate.max(1) as u64) as u32); Ok(0) });
+    r.f("<sl RecordCallback>", |_, c| { let p = of(c); p.end = x!(c, 1); p.end_user = x!(c, 2); p.end_itf = x!(c, 0); Ok(0) });
     // ---- playing ----
     r.f("<sl SetPlayState>", |vm, c| {
         let (p, s, h) = (of(c), x!(c, 1) as u32, r64(x!(c, 0) + 16));
@@ -369,7 +434,7 @@ pub fn functions(r: &mut dyn Table) {
         wake(vm, p);
         Ok(0)
     });
-    r.f("<sl Clear>", |vm, c| { let p = of(c); if let Some(v) = &p.voice { v.clear(vm); } p.ends.clear(); if let Some(r) = &mut p.room { r.clear(); } Ok(0) });
+    r.f("<sl Clear>", |vm, c| { let p = of(c); if let Some(v) = &p.voice { v.clear(vm); } if let Some(e) = &p.ear { e.clear(); } p.rest.clear(); p.ends.clear(); if let Some(r) = &mut p.room { r.clear(); } Ok(0) });
     r.f("<sl QueueState>", |vm, c| { let p = of(c); let heard = p.voice.as_ref().map_or(0, |v| v.count(vm).0); let n = p.room.as_ref().map_or_else(|| p.ends.iter().filter(|e| **e > heard).count(), |r| r.len()); w32(x!(c, 1), n as u32); w32(x!(c, 1) + 4, p.done); Ok(0) });
     r.f("<sl QueueCallback>", |_, c| { let p = of(c); p.call = x!(c, 1); p.user = x!(c, 2); if p.itf == 0 { p.itf = x!(c, 0); } Ok(0) });
     // ---- volume and speed ----

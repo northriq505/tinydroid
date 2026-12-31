@@ -25,7 +25,7 @@ import static tinydroid.Sys.tr;
 /**
  * The computer's webcam (Tahap 4b), in the two ways apps ask for a camera:
  * the photo intent, which needs no permission and shows this screen, and
- * Camera2, one back camera with no flash and no autofocus worth the name.
+ * Camera2, one front camera with no flash and no autofocus worth the name.
  * The frames themselves come from the host through core/src/fw/cam.rs; the
  * camera is open only while this screen is up or a Camera2 device is
  * connected, and the indicator dots say so. Nothing is kept but the photo
@@ -161,14 +161,19 @@ public final class Cam extends Activity {
         }
     }
 
-    // ---- Camera2: one back camera, the webcam ----
+    // ---- Camera2: one front camera, the webcam ----
 
     private static final int[][] SIZES = { { 1280, 720 }, { 640, 480 }, { 320, 240 } };
-    private static final int[] FORMATS = { ImageFormat.PRIVATE, ImageFormat.YUV_420_888, ImageFormat.JPEG };
+    // Stream configurations speak HAL pixel formats, not the public
+    // ImageFormat ones: JPEG is BLOB (0x21) here, and the framework turns
+    // it back into ImageFormat.JPEG for apps. Sending 256 makes it throw
+    // "An unknown internal format: 256" and apps fall back to legacy.
+    private static final int BLOB = 0x21;
+    private static final int[] FORMATS = { ImageFormat.PRIVATE, ImageFormat.YUV_420_888, BLOB };
 
     static CameraMetadataNative characteristics() {
         CameraMetadataNative m = new CameraMetadataNative();
-        m.set(CameraCharacteristics.LENS_FACING, CameraCharacteristics.LENS_FACING_BACK);
+        m.set(CameraCharacteristics.LENS_FACING, CameraCharacteristics.LENS_FACING_FRONT);
         m.set(CameraCharacteristics.SENSOR_ORIENTATION, 0);
         m.set(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL, CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED);
         m.set(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, new int[] { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE });
@@ -180,8 +185,8 @@ public final class Cam extends Activity {
         for (int f : FORMATS) for (int[] s : SIZES) {
             cfgs.add(new StreamConfiguration(f, s[0], s[1], false));
             mins.add(new StreamConfigurationDuration(f, s[0], s[1], 33_333_333L));
-            stalls.add(new StreamConfigurationDuration(f, s[0], s[1], f == ImageFormat.JPEG ? 100_000_000L : 0L));
-            if (f == ImageFormat.JPEG) { jpegSizes.add(new Size(s[0], s[1])); jpegMins.add(33_333_333L); }
+            stalls.add(new StreamConfigurationDuration(f, s[0], s[1], f == BLOB ? 100_000_000L : 0L));
+            if (f == BLOB) { jpegSizes.add(new Size(s[0], s[1])); jpegMins.add(33_333_333L); }
             if (f == ImageFormat.YUV_420_888) { procSizes.add(new Size(s[0], s[1])); procMins.add(33_333_333L); }
         }
         m.set(CameraCharacteristics.SCALER_AVAILABLE_STREAM_CONFIGURATIONS, cfgs.toArray(new StreamConfiguration[0]));
@@ -307,7 +312,7 @@ public final class Cam extends Activity {
             if (!has() || id != 0) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No such camera");
             android.hardware.CameraInfo i = new android.hardware.CameraInfo();
             i.info = new android.hardware.Camera.CameraInfo();
-            i.info.facing = android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK;
+            i.info.facing = android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT;
             i.info.orientation = 0;
             return i;
         }
