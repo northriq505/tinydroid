@@ -82,15 +82,17 @@ pub fn new_fd(vm: &mut Vm, fd: i32) -> Ref {
 }
 fn path(vm: &Vm, r: Ref) -> Result<String, Trap> { if r == 0 { err(NPE, "path == null") } else { Ok(vm.str_get(r)) } }
 
-fn stat_obj(vm: &mut Vm, s: Stat) -> Ref {
+fn stat_obj(vm: &mut Vm, s: Stat, p: &str) -> Ref {
     let tc = vm.boot("Landroid/system/StructTimespec;");
     let mut ts = |vm: &mut Vm, ms: i64| { let o = vm.heap.new_obj(tc); vm.set_field(o, "tv_sec", (ms / 1000) as u64); vm.set_field(o, "tv_nsec", (ms % 1000 * 1_000_000) as u64); o };
     let t = ts(vm, s.mtime);
-    // everything belongs to who asks: some look whether a folder is their own before they put code there
-    let me = vm.ext.uid() as u64;
+    // the place decides the owner (see owner_of): app-private folders are
+    // the app's own, external storage is not
+    let (me, grp) = owner_of(p, vm.ext.uid());
+    let (me, grp) = (me as u64, grp as u64);
     let c = vm.boot("Landroid/system/StructStat;");
     let o = vm.heap.new_obj(c);
-    for (n, v) in [("st_dev", s.dev), ("st_ino", s.ino), ("st_mode", s.mode as u64), ("st_nlink", s.nlink as u64), ("st_uid", me), ("st_gid", me), ("st_size", s.size), ("st_blksize", 4096), ("st_blocks", (s.size + 511) / 512),
+    for (n, v) in [("st_dev", s.dev), ("st_ino", s.ino), ("st_mode", s.mode as u64), ("st_nlink", s.nlink as u64), ("st_uid", me), ("st_gid", grp), ("st_size", s.size), ("st_blksize", 4096), ("st_blocks", (s.size + 511) / 512),
         ("st_mtime", (s.mtime / 1000) as u64), ("st_atime", (s.mtime / 1000) as u64), ("st_ctime", (s.mtime / 1000) as u64), ("st_atim", t as u64), ("st_mtim", t as u64), ("st_ctim", t as u64)] { vm.set_field(o, n, v); }
     o
 }
@@ -329,9 +331,9 @@ pub fn register(n: &mut Nats) {
     n.n("readv", |vm, a| vectors(vm, a, false));
     n.n("writev", |vm, a| vectors(vm, a, true));
     n.n("lseek", |vm, a| Ok(sys!(vm, "lseek", vm.ext.files.seek(fd_int(vm, a.r(1)), a.j(2), a.i(4)))));
-    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); { let m = format!("Os.stat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
-    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); { let m = format!("Os.lstat {p}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
-    n.n("fstat", |vm, a| { let fd = fd_int(vm, a.r(1)); let s = sys!(vm, "fstat", vm.ext.files.fstat(fd)); { let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let m = format!("Os.fstat fd {fd} {fp}: dev {:#x} ino {}", s.dev, s.ino); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s) as u64) });
+    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); { let ow = owner_of(&p, vm.ext.uid()); let m = format!("Os.stat {p}: dev {:#x} ino {} uid {} gid {}", s.dev, s.ino, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s, &p) as u64) });
+    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); { let ow = owner_of(&p, vm.ext.uid()); let m = format!("Os.lstat {p}: dev {:#x} ino {} uid {} gid {}", s.dev, s.ino, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if p.contains("Screenshots") || p.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s, &p) as u64) });
+    n.n("fstat", |vm, a| { let fd = fd_int(vm, a.r(1)); let s = sys!(vm, "fstat", vm.ext.files.fstat(fd)); let fp = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); { let ow = owner_of(&fp, vm.ext.uid()); let m = format!("Os.fstat fd {fd} {fp}: dev {:#x} ino {} uid {} gid {}", s.dev, s.ino, ow.0, ow.1); vm.ext.files.trail.add(m.clone()); if fp.contains("Screenshots") || fp.starts_with("/proc") { vm.log(6, "stat", &m); } } Ok(stat_obj(vm, s, &fp) as u64) });
     n.n("access", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "access", crate::a64::proc::may(vm, &p, a.i(2))); Ok(1) });
     n.n("chmod", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "chmod", crate::a64::proc::chmod(vm, &p, a.u(2))); Ok(0) });
     n.n("fchmod", |vm, a| { let fd = fd_int(vm, a.r(1)); sys!(vm, "fchmod", crate::a64::proc::fchmod(vm, fd, a.u(2))); Ok(0) });
