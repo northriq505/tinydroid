@@ -114,16 +114,18 @@ fn turn(vm: &mut Vm, c: &mut Ctx) -> NRes {
         // until the microphone has said that much, wait a little
         let Some(&(at, n)) = p.room.as_ref().and_then(|r| r.front()) else { return sleep(vm, u64::MAX) };
         let frames = n / p.frame.max(1) as usize;
-        let got = p.ear.as_ref().unwrap().take(vm, frames);
-        if got.len() < frames {
-            // put back what was taken is not possible; it is kept in rest
-            // as interleaved samples for the next try
+        // take only what this buffer still needs: taking a whole buffer
+        // on every retry piles samples up in rest and delivers them in
+        // bursts, and a flat 5 ms nap overshoots a 20 ms frame
+        let have = p.rest.len() / p.ch.max(1) as usize;
+        if have < frames {
+            let got = p.ear.as_ref().unwrap().take(vm, frames - have);
             for f in &got { p.rest.push(f[0]); if p.ch > 1 { p.rest.push(f[1]); } }
-            if p.rest.len() / p.ch.max(1) as usize >= frames {
-                // enough gathered across waits: fall through with rest
-            } else { return sleep(vm, now + 5_000_000); }
-        } else {
-            for f in &got { p.rest.push(f[0]); if p.ch > 1 { p.rest.push(f[1]); } }
+            let have = p.rest.len() / p.ch.max(1) as usize;
+            if have < frames {
+                let missing = (frames - have) as u64;
+                return sleep(vm, now + (missing * 1_000_000_000 / p.rate.max(1) as u64).clamp(1_000_000, 5_000_000));
+            }
         }
         let take = (frames * p.ch.max(1) as usize).min(p.rest.len());
         unsafe { std::ptr::copy_nonoverlapping(p.rest.as_ptr() as *const u8, at as usize as *mut u8, take * 2); }
@@ -371,6 +373,7 @@ pub fn functions(r: &mut dyn Table) {
         let (p, s, h) = (of(c), x!(c, 1) as u32, r64(x!(c, 0) + 16));
         p.on = s == 3;
         p.head = s == 1;
+        if p.on { p.rest.clear(); } // no tail of the last recording in this one
         if let Some(e) = &p.ear { e.run(vm, p.on); }
         if p.on && !p.asked { p.asked = true; return start_thread(vm, c, h); }
         wake(vm, p);

@@ -606,7 +606,10 @@ mod tests {
 pub struct Ear(Rc<RefCell<Rec>>);
 impl Ear {
     pub fn new(vm: &mut Vm, rate: u32, ch: u32, fmt: u32) -> Ear {
-        let r = Rc::new(RefCell::new(Rec { rate, ch: ch.max(1), fmt, cap: rate as usize, on: false, q: VecDeque::new(), part: 0., last: [0; 2], before: [0; 2], have: false, pos: 0, marker: 0, period: 0, peer: 0, session: 0, device: 2, dir: 0, field: 0. }));
+        // eight seconds of queue: a voice-note callback that encodes
+        // slower than real time must not lose the oldest samples to a
+        // one-second cap, or the note jumps where they were dropped
+        let r = Rc::new(RefCell::new(Rec { rate, ch: ch.max(1), fmt, cap: rate as usize * 8, on: false, q: VecDeque::new(), part: 0., last: [0; 2], before: [0; 2], have: false, pos: 0, marker: 0, period: 0, peer: 0, session: 0, device: 2, dir: 0, field: 0. }));
         vm.ext.fw.audio.recs.push(r.clone());
         Ear(r)
     }
