@@ -4,7 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
+import android.view.Gravity;
+import android.widget.*;
 import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -48,18 +49,40 @@ final class Snap {
 
     static void show(Activity act, Apps.App a) {
         List<File> snaps = list(a.pkg);
-        List<String> rows = new ArrayList<>();
-        rows.add(tr("Save snapshot now"));
-        for (File f : snaps) rows.add(when(f) + "  ·  " + size(f.length()) + (f.getName().startsWith("pre-restore") ? "  ·  " + tr("before a restore") : ""));
-        if (!snaps.isEmpty()) rows.add(tr("Delete a snapshot…"));
-        new AlertDialog.Builder(act).setTitle(a.label + " — " + tr("Snapshots"))
-            .setMessage(tr("A snapshot is a zip of this app's data, without its caches, in TinydroidSnapshots on the shared storage. It can contain private things like chats. It stays on this computer. Tap one to restore it; the data that is there now is saved first, as a \"before a restore\" snapshot."))
-            .setItems(rows.toArray(new String[0]), (d, i) -> {
-                if (i == 0) save(act, a, "snapshot");
-                else if (i <= snaps.size()) askRestore(act, a, snaps.get(i - 1));
-                else deleteList(act, a, snaps);
-            })
-            .setNegativeButton(tr("Close"), null).show();
+        // Not setMessage + setItems: an AlertDialog with a message shows the
+        // message instead of the list, so "Save snapshot now" never appeared.
+        // One plain scrolling view holds the explanation and the rows instead.
+        float den = act.getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * den);
+        LinearLayout l = new LinearLayout(act);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(pad, Math.round(8 * den), pad, Math.round(8 * den));
+        TextView about = new TextView(act);
+        about.setText(tr("A snapshot is a zip of this app's data, without its caches, in TinydroidSnapshots on the shared storage. It can contain private things like chats. It stays on this computer. Tap one to restore it; the data that is there now is saved first, as a \"before a restore\" snapshot."));
+        about.setTextSize(14);
+        l.addView(about);
+        ScrollView scroll = new ScrollView(act);
+        scroll.addView(l);
+        AlertDialog d = new AlertDialog.Builder(act).setTitle(a.label + " — " + tr("Snapshots"))
+            .setView(scroll).setNegativeButton(tr("Close"), null).create();
+        Button save = new Button(act);
+        save.setText(tr("Save snapshot now"));
+        save.setOnClickListener(v -> { d.dismiss(); save(act, a, "snapshot"); });
+        l.addView(save, new LinearLayout.LayoutParams(-1, -2));
+        for (File f : snaps) {
+            Button row = new Button(act);
+            row.setText(when(f) + "  ·  " + size(f.length()) + (f.getName().startsWith("pre-restore") ? "  ·  " + tr("before a restore") : ""));
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setOnClickListener(v -> { d.dismiss(); askRestore(act, a, f); });
+            l.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (!snaps.isEmpty()) {
+            Button del = new Button(act);
+            del.setText(tr("Delete a snapshot…"));
+            del.setOnClickListener(v -> { d.dismiss(); deleteList(act, a, snaps); });
+            l.addView(del, new LinearLayout.LayoutParams(-1, -2));
+        }
+        d.show();
     }
     private static void deleteList(Activity act, Apps.App a, List<File> snaps) {
         List<String> rows = new ArrayList<>();
