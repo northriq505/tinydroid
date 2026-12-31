@@ -375,11 +375,11 @@ fn stress(m: &mut Machine, data: &str) {
     m.vm.steady = skipped() != 0;
 }
 /// What this app alone gets (profile.rs), laid over the defaults.
-fn profiled(o: &mut Opt) {
-    let Some(pkg) = o.open.as_deref().and_then(profile::package) else { return };
+fn profiled(o: &mut Opt) -> Vec<&'static str> {
+    let Some(pkg) = o.open.as_deref().and_then(|open| profile::package(&o.data, open)) else { return Vec::new() };
     let given: Vec<String> = std::env::args().filter(|a| a.starts_with("--")).collect();
     let given: Vec<&str> = given.iter().map(|a| a.as_str()).collect();
-    profile::apply(&o.data, &pkg, &mut o.cfg, &given);
+    profile::apply(&o.data, &pkg, &mut o.cfg, &given)
 }
 fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     profiled(&mut o);
@@ -895,9 +895,13 @@ fn window_first(o: &mut Opt) -> Result<(), String> {
     if o.quiet == 4 { o.quiet = 5; }
     if o.cfg.net { o.cfg.net = disk::text(format!("{d}\\network")).map_or(true, |s| s.trim() != "0"); }
     if !std::env::args().any(|a| a == "--size") { let (x, y, z) = w::fit(); o.cfg.w = x; o.cfg.h = y; if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = z; } }
-    // the app's own profile wins over the fit above and the network switch file (profile.rs)
-    profiled(o);
-    if let Some((x, y, z)) = sharp(o, &d) { o.cfg.w = x; o.cfg.h = y; o.cfg.dpi = z; }
+    // the app's own profile wins over the fit above and the network switch file (profile.rs),
+    // and over the sharp size below for whatever it chose itself
+    let laid = profiled(o);
+    if let Some((x, y, z)) = sharp(o, &d) {
+        if !laid.contains(&"size") { o.cfg.w = x; o.cfg.h = y; }
+        if !laid.contains(&"dpi") { o.cfg.dpi = z; }
+    }
     w::open(o.cfg.w, o.cfg.h, o.cfg.net);
     w::dots(o.cfg.dpi);
     Ok(())
