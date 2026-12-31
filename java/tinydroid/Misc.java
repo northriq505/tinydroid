@@ -167,10 +167,28 @@ public final class Misc {
             } catch (java.io.IOException e) { }
             known = true; return d;
         }
-        /** A file in the shared storage as the document the apps open. */
+        /** A picture in the shared storage as the media item the apps open.
+         *  A document Uri is not enough: WhatsApp pastes and sends media
+         *  items, and stats the file behind them. The item is looked up by
+         *  its path, and made (as the system, so the path is kept) when the
+         *  indexer has not seen the new screenshot yet. */
         private static android.net.Uri uri(String path) {
             String root = "/storage/emulated/0/";
-            return path.startsWith(root) ? android.provider.DocumentsContract.buildDocumentUri(Store.DOCS, "primary:" + path.substring(root.length())) : android.net.Uri.fromFile(new File(path));
+            if (!path.startsWith(root)) return android.net.Uri.fromFile(new File(path));
+            try {
+                android.content.ContentResolver r = Boot.thread.getSystemContext().getContentResolver();
+                android.net.Uri all = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                try (android.database.Cursor c = r.query(all, new String[] { "_id" }, "_data=?", new String[] { path }, null)) {
+                    if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(all, c.getLong(0));
+                }
+                ContentValues v = new ContentValues();
+                v.put("_data", path);
+                v.put("_display_name", new File(path).getName());
+                v.put("mime_type", Store.mime(path));
+                android.net.Uri made = Store.provider(Store.MEDIA).insert("android", null, all, v, null);
+                if (made != null) { android.util.Log.i("tinydroid", "clipboard picture indexed as " + made + " for " + path); return made; }
+            } catch (Exception e) { android.util.Log.w("tinydroid", "clipboard picture not indexed: " + e); }
+            return android.provider.DocumentsContract.buildDocumentUri(Store.DOCS, "primary:" + path.substring(root.length()));
         }
         /** The file behind a copied picture, when it is one of ours. */
         private static File file(android.net.Uri u) {
@@ -178,7 +196,11 @@ public final class Misc {
             String s = android.net.Uri.decode(u.toString());
             int i = s.indexOf("primary:");
             if (i >= 0) return new File("/storage/emulated/0", s.substring(i + 8));
-            return "file".equals(u.getScheme()) ? new File(u.getPath()) : null;
+            if ("file".equals(u.getScheme())) return new File(u.getPath());
+            if (Store.MEDIA.equals(u.getAuthority())) try (android.database.Cursor c = Boot.thread.getSystemContext().getContentResolver().query(u, new String[] { "_data" }, null, null, null)) {
+                if (c != null && c.moveToFirst() && c.getString(0) != null) return new File(c.getString(0));
+            } catch (Exception e) { }
+            return null;
         }
         private static CharSequence text(ClipData c) { return c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText(); }
         /** Another one like it, as if it had gone to another process and back: whoever changes his text afterwards does not change this */

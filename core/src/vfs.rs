@@ -1205,7 +1205,9 @@ impl Files {
         let f = self.get(fd)?;
         let f = f.borrow();
         Ok(match &f.kind {
-            FKind::File(h) => self.fs.fstat(*h)?,
+            // an open file exists by definition: if the handle will not say
+            // so (a stale last-error on Windows reads as ENOENT), its path will
+            FKind::File(h) => match self.fs.fstat(*h) { Ok(s) => s, Err(_) if !f.path.is_empty() => self.fs.stat(&f.path, true)?, Err(x) => return Err(x) },
             FKind::Dir => self.fs.stat(&f.path, true)?,
             FKind::Bytes(b) => Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 },
             // (both ends of a pipe have the same number)

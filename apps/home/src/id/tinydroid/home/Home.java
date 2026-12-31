@@ -204,7 +204,7 @@ public class Home extends Activity {
             if (next == null) m.remove(r[0]); else m.put(r[0], next);
             profileSave(a.pkg, m);
             profile(a);
-        }).setNegativeButton(tr("Done"), null).show();
+        }).setNegativeButton(tr("Done"), (d, i) -> Toast.makeText(this, tr("Profile saved. It applies the next time {0} opens.", a.label), Toast.LENGTH_LONG).show()).show();
     }
 
     /** Four columns of apps, drawn by one view. */

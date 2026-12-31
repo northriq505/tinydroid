@@ -31,13 +31,13 @@ struct State {
     held: Vec<i32>, /* an input method works on something; where its list of words belongs, in points of the device */ half: bool, caret: [i32; 4], typing: bool, mute: bool,
     game: bool, how: u8, /* when the mouse has moved last and where, and whether one sees it */ mouse: (i32, i32), moved: Option<Instant>, gone: bool,
     /* the text the clipboard of the device and of the computer last agreed on: whoever copies anew wins */
-    clip: String, clip_img: u64,
+    clip: String, clip_img: u64, clip_img_path: String,
 }
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0,
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(),
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -426,12 +426,20 @@ fn clip_read() -> Option<String> {
     }
 }
 fn paste() {
-    if let Some(v) = clip_read() { if !v.is_empty() { s().input.push(In::Text(v)); return; } }
+    if let Some(v) = clip_read() { if !v.trim().is_empty() { s().input.push(In::Text(v)); return; } }
     // a picture instead: seed it, then let the app paste it itself
     if clip_seed_image() { let t = s(); t.input.push(In::Key(true, 47, 0x3000)); t.input.push(In::Key(false, 47, 0x3000)); }
 }
+/// One channel of a DIB pixel, by its bit mask, scaled to a byte.
+fn dib_chan(v: u32, mask: u32) -> u32 {
+    if mask == 0 { return 0; }
+    let (shift, bits) = (mask.trailing_zeros(), mask.count_ones());
+    let x = (v & mask) >> shift;
+    if bits >= 8 { x >> (bits - 8) } else { x * 255 / ((1u32 << bits) - 1) }
+}
 /// A picture on the clipboard of the computer (Win+Shift+S and friends):
-/// width, height, pixels as 0xAARRGGBB, top row first.
+/// width, height, pixels in the core's packing (0xAABBGGRR, red in the low
+/// byte, as `encode_png` and the rest of gfx expect), top row first.
 fn clip_read_image() -> Option<(usize, usize, Vec<u32>)> {
     unsafe {
         if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return None; }
@@ -449,13 +457,22 @@ fn clip_read_image() -> Option<(usize, usize, Vec<u32>)> {
                     let (w, h) = (w as usize, hh.unsigned_abs() as usize);
                     let off = head + used * 4 + if comp == 3 && head == 40 { 12 } else { 0 };
                     let stride = (w * bits as usize + 31) / 32 * 4;
+                    // BI_RGB 32-bit is B,G,R,x in memory; BI_BITFIELDS and the
+                    // V4/V5 headers say where each channel lies (masks at 40).
+                    // The alpha mask is ignored on purpose: clipboard DIBs
+                    // routinely carry alpha 0 for a fully opaque picture.
+                    let masks = if bits == 32 && (comp == 3 || head >= 108) && n >= 52 { [u32at(40), u32at(44), u32at(48)] } else { [0x00ff_0000, 0x0000_ff00, 0x0000_00ff] };
                     if off + stride * h <= n {
                         let mut px = vec![0u32; w * h];
                         for y in 0..h {
                             let row = if hh > 0 { h - 1 - y } else { y };
                             for x in 0..w {
                                 let i = off + row * stride + x * (bits as usize / 8);
-                                px[y * w + x] = 0xff00_0000 | (d[i + 2] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i] as u32;
+                                let (r, g, b) = if bits == 32 {
+                                    let v = u32::from_le_bytes(d[i..i + 4].try_into().unwrap());
+                                    (dib_chan(v, masks[0]), dib_chan(v, masks[1]), dib_chan(v, masks[2]))
+                                } else { (d[i + 2] as u32, d[i + 1] as u32, d[i] as u32) };
+                                px[y * w + x] = 0xff00_0000 | b << 16 | g << 8 | r;
                             }
                         }
                         out = Some((w, h, px));
@@ -470,23 +487,36 @@ fn clip_read_image() -> Option<(usize, usize, Vec<u32>)> {
     }
 }
 fn clip_hash(px: &[u32]) -> u64 { px.iter().fold(0xcbf29ce484222325u64, |a, p| (a ^ *p as u64).wrapping_mul(0x100000001b3)) }
-/// Put the computer's clipboard picture where the device can paste it:
-/// a PNG in Pictures, and a marker the clipboard service reads. True if
-/// there is a picture (new or already seeded).
+/// Put the computer's clipboard picture where the device can paste it: a
+/// new PNG in Pictures/Screenshots (every screenshot keeps its own file;
+/// an older one is never overwritten, not even while an app is sending
+/// it), and a marker the clipboard service reads. True if there is a
+/// picture (new or already seeded).
 fn clip_seed_image() -> bool {
     let Some((w, h, px)) = clip_read_image() else { return false };
     let hash = clip_hash(&px) ^ ((w as u64) << 32 | h as u64);
-    if hash == s().clip_img { return true; }
+    if hash == s().clip_img && !s().clip_img_path.is_empty() { return true; }
     let d = data();
     if d.is_empty() { return false; }
-    let dir = format!("{d}\\storage\\emulated\\0\\Pictures");
+    let dir = format!("{d}\\storage\\emulated\\0\\Pictures\\Screenshots");
     if std::fs::create_dir_all(&dir).is_err() { return false; }
     let png = tinydroid_core::gfx::image::encode_png(w, h, true, &|x, y| px[y * w + x]);
-    if std::fs::write(format!("{dir}\\clipboard.png"), png).is_err() { return false; }
+    let mut t = [0u16; 8];
+    unsafe { GetLocalTime(&mut t); }
+    let stamp = format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t[0], t[1], t[3], t[4], t[5], t[6]);
+    // the first free name wins; what is already there stays untouched
+    let mut name = format!("clipboard-{stamp}.png");
+    for k in 1..1000 {
+        if !std::path::Path::new(&format!("{dir}\\{name}")).exists() { break; }
+        name = format!("clipboard-{stamp}-{k}.png");
+    }
+    if std::fs::write(format!("{dir}\\{name}"), png).is_err() { return false; }
+    let guest = format!("/storage/emulated/0/Pictures/Screenshots/{name}");
     let _ = std::fs::create_dir_all(format!("{d}\\data\\system"));
-    let _ = std::fs::write(format!("{d}\\data\\system\\clip-img"), "/storage/emulated/0/Pictures/clipboard.png");
+    let _ = std::fs::write(format!("{d}\\data\\system\\clip-img"), &guest);
     let _ = std::fs::remove_file(format!("{d}\\data\\system\\clip"));
     s().clip_img = hash;
+    s().clip_img_path = guest;
     s().clip = String::new();
     true
 }
@@ -508,16 +538,19 @@ pub fn clip_set_image() {
     dib.extend_from_slice(&1u16.to_le_bytes());
     dib.extend_from_slice(&32u16.to_le_bytes());
     dib.extend_from_slice(&[0u8; 24]);
-    let mut argb = vec![0u32; w * h];
+    // the core's packing (red in the low byte), so the hash agrees with
+    // the one clip_seed_image computes for the same picture
+    let mut abgr = vec![0u32; w * h];
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) * 4;
-            argb[y * w + x] = 0xff00_0000 | (px[i] as u32) << 16 | (px[i + 1] as u32) << 8 | px[i + 2] as u32;
+            abgr[y * w + x] = 0xff00_0000 | (px[i + 2] as u32) << 16 | (px[i + 1] as u32) << 8 | px[i] as u32;
         }
     }
-    for y in (0..h).rev() { for x in 0..w { let p = argb[y * w + x]; dib.extend_from_slice(&[p as u8, (p >> 8) as u8, (p >> 16) as u8, 255]); } }
+    for y in (0..h).rev() { for x in 0..w { let p = abgr[y * w + x]; dib.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]); } }
     drop(px);
-    s().clip_img = clip_hash(&argb) ^ ((w as u64) << 32 | h as u64);
+    s().clip_img = clip_hash(&abgr) ^ ((w as u64) << 32 | h as u64);
+    s().clip_img_path = String::new();
     s().clip = String::new();
     unsafe {
         if !(0..20).any(|i| { if i > 0 { Sleep(5); } OpenClipboard(s().wnd) != 0 }) { return; }
@@ -568,6 +601,7 @@ fn clip_seed() {
     if v == s().clip && s().clip_img == 0 { return; }
     s().clip = v.clone();
     s().clip_img = 0;
+    s().clip_img_path = String::new();
     let d = data();
     if d.is_empty() { return; }
     let _ = std::fs::create_dir_all(format!("{d}\\data\\system"));
