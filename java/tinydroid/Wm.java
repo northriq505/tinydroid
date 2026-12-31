@@ -465,7 +465,17 @@ public abstract class Wm extends IWindowManager.Stub {
         if (w.focus == null || v.length < 2) return;
         if (v[0].equals("b") && v.length >= 3) {
             int action = Integer.parseInt(v[1]), code = Integer.parseInt(v[2]);
-            Sys.send(w.focus.in, new KeyEvent(now, now, action, code, 0, 0, 2, 0, 0, InputDevice.SOURCE_GAMEPAD));
+            // the evdev scan code a real Xbox pad reports for this button:
+            // some games map by scan code, and 0 says "no button at all"
+            int scan = code == KeyEvent.KEYCODE_BUTTON_A ? 304 : code == KeyEvent.KEYCODE_BUTTON_B ? 305
+                : code == KeyEvent.KEYCODE_BUTTON_X ? 307 : code == KeyEvent.KEYCODE_BUTTON_Y ? 308
+                : code == KeyEvent.KEYCODE_BUTTON_L1 ? 310 : code == KeyEvent.KEYCODE_BUTTON_R1 ? 311
+                : code == KeyEvent.KEYCODE_BUTTON_L2 ? 312 : code == KeyEvent.KEYCODE_BUTTON_R2 ? 313
+                : code == KeyEvent.KEYCODE_BUTTON_SELECT ? 314 : code == KeyEvent.KEYCODE_BUTTON_START ? 315
+                : code == KeyEvent.KEYCODE_BUTTON_THUMBL ? 317 : code == KeyEvent.KEYCODE_BUTTON_THUMBR ? 318
+                : code == KeyEvent.KEYCODE_DPAD_UP ? 544 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 545
+                : code == KeyEvent.KEYCODE_DPAD_LEFT ? 546 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 547 : 0;
+            Sys.send(w.focus.in, new KeyEvent(now, now, action, code, 0, 0, 2, scan, 0, InputDevice.SOURCE_GAMEPAD));
         } else if (v[0].equals("a") && v.length >= 9) {
             MotionEvent.PointerProperties[] props = { new MotionEvent.PointerProperties() };
             props[0].id = 0; props[0].toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
@@ -476,6 +486,9 @@ public abstract class Wm extends IWindowManager.Stub {
             coords[0].setAxisValue(MotionEvent.AXIS_Y, ax[1]);
             coords[0].setAxisValue(MotionEvent.AXIS_Z, ax[2]);
             coords[0].setAxisValue(MotionEvent.AXIS_RZ, ax[3]);
+            // the right stick under its other names too, as some pads report it
+            coords[0].setAxisValue(MotionEvent.AXIS_RX, ax[2]);
+            coords[0].setAxisValue(MotionEvent.AXIS_RY, ax[3]);
             coords[0].setAxisValue(MotionEvent.AXIS_HAT_X, ax[4]);
             coords[0].setAxisValue(MotionEvent.AXIS_HAT_Y, ax[5]);
             coords[0].setAxisValue(MotionEvent.AXIS_LTRIGGER, ax[6]);
