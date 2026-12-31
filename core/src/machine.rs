@@ -384,7 +384,7 @@ impl Machine {
         if t >= self.keep.owed || !self.vm.ext.fw.pulse.busy(t) || self.vm.pause(t) > 4 * MS { self.vm.ext.files.fs.turn(t); self.keep.owed = t + 100 * MS; }
         if self.vm.ext.files.watch.eager.get() && self.vm.ext.files.watch.rings(t) { self.tell("Ltinydroid/Media;", "stirred(Ljava/lang/String;)V", ""); }
         let jobs = crate::adb::exec::tick(self).min(crate::a64::timer::ring(&mut self.vm));
-        let sound = crate::fw::audio::tick(&mut self.vm);
+        let sound = crate::fw::audio::tick(&mut self.vm).min(crate::fw::cam::tick(&mut self.vm));
         let now = self.vm.host.now();
         let calm = if r.is_some() { self.vm.calm } else { 0 };
         let again = self.keep.run(&mut self.vm, now, calm, ran).min(self.listens(now));

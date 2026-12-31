@@ -1,6 +1,7 @@
 //! What the host needs from Windows.
 pub mod api;
 pub mod browser;
+pub mod cam;
 pub mod carry;
 pub mod check;
 pub mod code;

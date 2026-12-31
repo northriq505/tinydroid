@@ -60,6 +60,7 @@ pub struct Line { fmt: i32, max: u32, usage: u64, out: u32, q: VecDeque<(Rc<Bmp>
 impl Line {
     fn room(&self) -> usize { self.max.clamp(1, 3) as usize + 1 }
     /// Whoever fills it waits for whoever empties it, as long as somebody still comes to do that.
+    pub fn fmt(&self) -> i32 { self.fmt }
     pub fn full(&self, now: u64) -> bool { self.q.len() >= self.room() && now < self.seen + 500_000_000 }
     pub fn add(&mut self, b: Rc<Bmp>, at: i64) {
         // the threads and textures of OpenGL are not there for long
@@ -83,6 +84,11 @@ fn planes(i: &mut Img) -> Vec<(u64, usize, usize, usize)> {
             let end = at + st * (f.h + s >> s);
             (unsafe { f.px.as_ptr().add(from) } as u64, ((h + s >> s) * st).min(end - from), st, 1)
         }).collect();
+    }
+    if i.fmt == BLOB {
+        // a still picture: one plane of JPEG bytes, as long as the JPEG is
+        let p = i.b.px.borrow();
+        return vec![(p.as_ptr() as u64, p.len(), p.len(), 1)];
     }
     let n = match i.fmt { RGB => 3, RGB565 => 2, _ => 4 };
     let (w, h) = (i.b.w as usize, i.b.h as usize);

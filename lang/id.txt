@@ -598,6 +598,27 @@ Mikrofon
 microphone on
 mikrofon menyala
 
+camera on
+kamera menyala
+
+Take photo
+Ambil foto
+
+Starting the camera…
+Memulai kamera…
+
+Camera {0}×{1}
+Kamera {0}×{1}
+
+The camera could not be opened
+Kamera tidak dapat dibuka
+
+The photo could not be saved
+Foto tidak dapat disimpan
+
+Allow {0} to take pictures and record video?
+Izinkan {0} mengambil gambar dan merekam video?
+
 Allow {0} to access your contacts?
 Izinkan {0} mengakses kontak?
 
