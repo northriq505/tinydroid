@@ -43,6 +43,7 @@ public final class Cam extends Activity {
     static native int attach(Surface s, int w, int h, int fmt, boolean once);
     static native void detach(int id);
     static native byte[] jpeg(int quality);
+    static native String legacyParams();
 
     private static final int OWNER_PHOTO = 1, OWNER_DEVICE = 2;
     private SurfaceView view;
@@ -302,7 +303,7 @@ public final class Cam extends Activity {
         }
         public void removeListener(ICameraServiceListener l) { listeners.remove(l); }
         public int getNumberOfCameras(int type) { return has() ? 1 : 0; }
-        public boolean supportsCameraApi(String id, int version) { return has() && "0".equals(id) && version == ICameraService.API_VERSION_2; }
+        public boolean supportsCameraApi(String id, int version) { return has() && "0".equals(id); }
         public boolean isHiddenPhysicalCamera(String id) { return false; }
         public CameraMetadataNative getCameraCharacteristics(String id) {
             if (!has() || !"0".equals(id)) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No such camera");
@@ -316,7 +317,7 @@ public final class Cam extends Activity {
             i.info.orientation = 0;
             return i;
         }
-        public String getLegacyParameters(int id) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
+        public String getLegacyParameters(int id) { if (!has() || id != 0) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No such camera"); return legacyParams(); }
         public ICamera connect(ICameraClient c, int id, String pkg, int uid, int pid) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
         public ICamera connectLegacy(ICameraClient c, int id, int hal, String pkg, int uid) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
         public ICameraDeviceUser connectDevice(ICameraDeviceCallbacks cb, String id, String pkg, String attribution, int uid) {
