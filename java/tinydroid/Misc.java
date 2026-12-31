@@ -144,9 +144,42 @@ public final class Misc {
     public abstract static class Clip extends IClipboard.Stub {
         /** Text goes into a file too: the app where it is pasted runs in another process. */
         private static final File F = new File("/data/system/clip");
+        /** A picture copied on the computer (Win+Shift+S): the host saved it
+         *  under Pictures and wrote its path here. */
+        private static final File IMG = new File("/data/system/clip-img"), IMGDATA = new File("/data/system/clip-img-data");
         private ClipData d; private boolean known;
         private final List<IOnPrimaryClipChangedListener> ears = new java.util.concurrent.CopyOnWriteArrayList<>();
-        private synchronized ClipData clip() { if (!known) { if (F.exists()) try { d = ClipData.newPlainText("", Apps.read(F)); } catch (java.io.IOException e) { } known = true; } return d; }
+        private synchronized ClipData clip() {
+            // The host may have put what was copied on the computer into the file meanwhile (window focus)
+            try {
+                if (IMG.exists()) {
+                    String path = Apps.read(IMG).trim();
+                    android.net.Uri u = uri(path);
+                    if (u != null && (d == null || d.getItemCount() == 0 || !u.equals(d.getItemAt(0).getUri()))) {
+                        String mime = path.toLowerCase(java.util.Locale.ROOT).endsWith(".jpg") || path.toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg") ? "image/jpeg" : "image/png";
+                        d = new ClipData(new ClipDescription("", new String[] { mime }), new ClipData.Item(u));
+                    }
+                    known = true; return d;
+                }
+                String t = F.exists() ? Apps.read(F) : null;
+                CharSequence old = text(d);
+                if (t == null ? old != null || (d != null && d.getItemCount() > 0 && d.getItemAt(0).getUri() != null) : !t.equals(old == null ? null : old.toString())) d = t == null ? null : ClipData.newPlainText("", t);
+            } catch (java.io.IOException e) { }
+            known = true; return d;
+        }
+        /** A file in the shared storage as the document the apps open. */
+        private static android.net.Uri uri(String path) {
+            String root = "/storage/emulated/0/";
+            return path.startsWith(root) ? android.provider.DocumentsContract.buildDocumentUri(Store.DOCS, "primary:" + path.substring(root.length())) : android.net.Uri.fromFile(new File(path));
+        }
+        /** The file behind a copied picture, when it is one of ours. */
+        private static File file(android.net.Uri u) {
+            if (u == null) return null;
+            String s = android.net.Uri.decode(u.toString());
+            int i = s.indexOf("primary:");
+            if (i >= 0) return new File("/storage/emulated/0", s.substring(i + 8));
+            return "file".equals(u.getScheme()) ? new File(u.getPath()) : null;
+        }
         private static CharSequence text(ClipData c) { return c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText(); }
         /** Another one like it, as if it had gone to another process and back: whoever changes his text afterwards does not change this */
         private static ClipData copy(ClipData c) {
@@ -154,7 +187,21 @@ public final class Misc {
             Parcel p = Parcel.obtain();
             try { c.writeToParcel(p, 0); p.setDataPosition(0); return ClipData.CREATOR.createFromParcel(p); } finally { p.recycle(); }
         }
-        private void set(ClipData c) { ClipData n = copy(c); CharSequence t = text(n); byte[] b = t == null ? null : t.toString().getBytes(); synchronized (this) { d = n; known = true; if (b == null) F.delete(); else Apps.write(F, b); } for (IOnPrimaryClipChangedListener l : ears) try { l.dispatchPrimaryClipChanged(); } catch (RemoteException e) { } }
+        private void set(ClipData c) {
+            ClipData n = copy(c); CharSequence t = text(n);
+            byte[] b = t == null ? null : t.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            File img = b == null && n != null && n.getItemCount() > 0 ? file(n.getItemAt(0).getUri()) : null;
+            boolean picture = img != null && img.isFile();
+            synchronized (this) {
+                d = n; known = true;
+                if (picture) {
+                    try { Apps.write(IMGDATA, java.nio.file.Files.readAllBytes(img.toPath())); Apps.write(IMG, img.getPath().getBytes(java.nio.charset.StandardCharsets.UTF_8)); } catch (java.io.IOException e) { picture = false; }
+                    F.delete();
+                } else { IMG.delete(); IMGDATA.delete(); if (b == null) F.delete(); else Apps.write(F, b); }
+            }
+            Sys.host(picture ? "clipimg" : b == null ? "clip" : "clip " + android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP));
+            for (IOnPrimaryClipChangedListener l : ears) try { l.dispatchPrimaryClipChanged(); } catch (RemoteException e) { }
+        }
         public void setPrimaryClip(ClipData c, String p, int u) { set(c); }
         public void clearPrimaryClip(String p, int u) { set(null); }
         public ClipData getPrimaryClip(String p, int u) { return copy(clip()); }
