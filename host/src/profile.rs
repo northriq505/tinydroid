@@ -93,4 +93,48 @@ mod tests {
         apply(d.to_str().unwrap(), "org.missing", &mut cfg, &[]);
         assert_eq!(cfg.budget_mb, 50);
     }
+    #[test]
+    fn mapping_is_off_unless_asked() {
+        let d = std::env::temp_dir().join("tinydroid-mapping-test");
+        let _ = std::fs::create_dir_all(d.join("data/system"));
+        std::fs::write(d.join("data/system/profiles"), "com.game keys=1 joy=right look=2 map=E:88,60;Space:88,78;Bad:200,1\ncom.chat budget=100\n").unwrap();
+        let m = mapping(d.to_str().unwrap(), "com.game");
+        assert!(m.on && m.joy_right && m.look == 2.0);
+        assert_eq!(m.points, vec![("E".to_string(), 88.0, 60.0), ("Space".to_string(), 88.0, 78.0)]);
+        assert!(!mapping(d.to_str().unwrap(), "com.chat").on);
+        assert!(!mapping(d.to_str().unwrap(), "org.missing").on);
+    }
+}
+
+/// Key mapping for one app (Tahap 3), from the same profile line:
+/// `keys=1` starts with mapping on, `joy=right` puts the WASD joystick on
+/// the right, `look=2` is mouse-look speed, and `map=E:88,60;Space:88,78`
+/// moves single keys (percent of the screen). Off unless asked, so typing
+/// in a chat app is never touched.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mapping { pub on: bool, pub joy_right: bool, pub look: f32, pub points: Vec<(String, f32, f32)> }
+impl Default for Mapping { fn default() -> Mapping { Mapping { on: false, joy_right: false, look: 1.0, points: Vec::new() } } }
+pub fn mapping(data: &str, pkg: &str) -> Mapping {
+    let mut m = Mapping::default();
+    let Ok(text) = std::fs::read_to_string(format!("{data}/data/system/profiles")) else { return m };
+    let Some(line) = text.lines().find(|l| l.split_whitespace().next() == Some(pkg)) else { return m };
+    for kv in line.split_whitespace().skip(1) {
+        let Some((k, v)) = kv.split_once('=') else { continue };
+        match k {
+            "keys" => m.on = v == "1",
+            "joy" => m.joy_right = v == "right",
+            "look" => if let Ok(n) = v.parse::<f32>() { m.look = n.clamp(0.25, 4.0); },
+            "map" => for one in v.split(';') {
+                if let Some((key, at)) = one.split_once(':') {
+                    if let Some((x, y)) = at.split_once(',') {
+                        if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
+                            if (0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y) && !key.is_empty() { m.points.push((key.to_string(), x, y)); }
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    m
 }

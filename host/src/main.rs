@@ -384,6 +384,20 @@ fn profiled(o: &mut Opt) -> Vec<&'static str> {
 }
 fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     profiled(&mut o);
+    // key mapping for this app (Tahap 3): off unless its profile asks
+    #[cfg(windows)]
+    if let Some(pkg) = o.open.as_deref().and_then(|open| profile::package(&o.data, open)) {
+        let m = profile::mapping(&o.data, &pkg);
+        let vk = |name: &str| -> Option<usize> {
+            match name {
+                "Space" => Some(0x20), "Shift" => Some(0x10), "Ctrl" => Some(0x11), "Alt" => Some(0x12),
+                _ if name.len() == 1 => { let c = name.chars().next().unwrap().to_ascii_uppercase(); c.is_ascii_alphanumeric().then_some(c as usize) }
+                _ => None,
+            }
+        };
+        let points = m.points.iter().filter_map(|(k, x, y)| vk(k).map(|v| (v, *x, *y))).collect();
+        os::window::mapping(m.on, m.joy_right, m.look, points);
+    }
     if std::env::var("TINYDROID_CLOCK").map_or(false, |v| v == "work") { SKIPPED.store(1_000_000_000, std::sync::atomic::Ordering::Relaxed); }
     if let Ok(k) = std::env::var("TINYDROID_WROTE") { disk::resume(&k); }
     // (the settings lie in its folder)

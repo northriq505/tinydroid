@@ -417,20 +417,23 @@ impl Machine {
     /// Nobody has touched anything for a second? Then the first picture needs a lot of what is packed.
     fn wake(&mut self, now: u64) { if now > self.vm.ext.fw.pulse.hand + 1000 * MS && crate::hands::near() { self.vm.ext.files.fs.wake(now); } }
     /// 0 down, 1 up, 2 move, 3 cancel. The hands of a person: those of a program are in robot.rs
-    pub fn touch(&mut self, action: i32, x: f32, y: f32) {
+    pub fn touch(&mut self, action: i32, x: f32, y: f32) { self.touch_id(action, x, y, 0) }
+    /// One finger of several (Tahap 3 key mapping): `id` says which.
+    /// It rides in the meta field, which touch events do not otherwise use.
+    pub fn touch_id(&mut self, action: i32, x: f32, y: f32, id: i32) {
         let now = self.vm.host.now();
         if action == 0 { self.wake(now); }
         self.vm.ext.fw.pulse.hand = now;
         // a finger on the status bar pulls down what is there, if there is something; the app hears nothing of it
-        if action == 0 { let u = &self.vm.ext.fw.ui; self.pull = u.bar != 0 && u.notes > 0 && y < crate::fw::sysui::bar_h(&self.vm) as f32; }
+        if action == 0 && id == 0 { let u = &self.vm.ext.fw.ui; self.pull = u.bar != 0 && u.notes > 0 && y < crate::fw::sysui::bar_h(&self.vm) as f32; }
         if self.pull { if action == 1 { self.tell("Ltinydroid/Notes;", "open(Ljava/lang/String;)V", ""); } return; }
         if let Some(c) = &mut self.vm.ext.fw.pulse.cost { if c.touch == 0 { c.touch = now; } }
         let ms = (now / 1_000_000) as i64;
         if action == 0 { self.down = ms; }
         // a screen of glass goes on saying where a finger is that rests, a mouse is silent: without a word the app would think that it is still under way
-        if action == 1 && self.went != 0 && ms >= self.went + 40 { crate::fw::input::inject(&mut self.vm, InputEv { action: 2, x, y, down: self.down, time: now as i64, key: 0, meta: 0 }); }
-        self.went = if action == 2 { ms } else { 0 };
-        crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, down: self.down, time: now as i64, key: 0, meta: 0 });
+        if id == 0 && action == 1 && self.went != 0 && ms >= self.went + 40 { crate::fw::input::inject(&mut self.vm, InputEv { action: 2, x, y, down: self.down, time: now as i64, key: 0, meta: 0 }); }
+        if id == 0 { self.went = if action == 2 { ms } else { 0 }; }
+        crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, down: self.down, time: now as i64, key: 0, meta: id });
     }
     /// The wheel of a mouse was turned over this point, or two fingers moved on a touchpad: go on by so much. `notch`: it comes in big steps.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
@@ -439,6 +442,9 @@ impl Machine {
         self.vm.ext.fw.pulse.hand = now;
         if [x, y, dx, dy].iter().all(|v| v.is_finite()) { self.tell("Ltinydroid/Wm;", "wheel(Ljava/lang/String;)V", &format!("{x} {y} {dx} {dy} {}", notch as u8)); }
     }
+    /// A gamepad spoke (Tahap 3): "b <action> <keycode>" for a button,
+    /// "a <lx> <ly> <rx> <ry> <hatx> <haty> <lt> <rt>" for the sticks.
+    pub fn pad(&mut self, s: &str) { self.tell("Ltinydroid/Wm;", "pad(Ljava/lang/String;)V", s) }
     pub fn key(&mut self, action: i32, code: i32, meta: i32) {
         let now = self.vm.host.now() as i64;
         crate::fw::input::inject(&mut self.vm, InputEv { action, x: 0., y: 0., down: now / 1_000_000, time: now, key: code, meta });

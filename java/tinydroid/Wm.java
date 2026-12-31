@@ -307,6 +307,8 @@ public abstract class Wm extends IWindowManager.Stub {
         // `at` is in ns, `down` as an app is told
         long time = at / 1000000;
         if (key != 0) { int k = w.shortcut(action, key, meta); if (k != key) meta &= ~KeyEvent.META_META_MASK; if (k == KeyEvent.KEYCODE_HOME) home(action); else w.key(action, k, down, time, meta); return; }
+        // Tahap 3: fingers beyond the mouse (key mapping) carry their id in meta
+        if (meta != 0 || !w.digits.isEmpty()) { w.multi(action, x, y, meta, time); return; }
         if (w.drag != null && action != 0) { w.draw(action, x, y); return; }
         if (action == 0 && w.wheels) w.lift.run();
         if (action != 2) w.tell(-1);
@@ -410,6 +412,79 @@ public abstract class Wm extends IWindowManager.Stub {
     private static void finger(float x, float y, float pressure) {
         pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
         pc[0].clear(); pc[0].x = x; pc[0].y = y; pc[0].pressure = pressure; pc[0].size = 0.05f; pc[0].touchMajor = pc[0].touchMinor = 20;
+    }
+    // ---- several digits at once (Tahap 3 key mapping). The mouse is finger 0,
+    // mapped keys and the mouse-look drag are the others. One window hears all
+    // of them, the one the first finger came down on, as on a phone. ----
+    private final java.util.LinkedHashMap<Integer, float[]> digits = new java.util.LinkedHashMap<>();
+    private Win fingerWin; private long fingerDown;
+    private void multi(int action, float x, float y, int id, long time) {
+        if (action == 0) {
+            if (digits.isEmpty() && touch != null && id != 0) { fingerWin = touch; fingerDown = time; digits.put(0, new float[] { lx, ly }); }
+            else if (digits.isEmpty()) { fingerWin = hit((int) x, (int) y); fingerDown = time; touch = fingerWin; }
+            digits.put(id, new float[] { x, y });
+            sendFingers(digits.size() == 1 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_POINTER_DOWN | (indexOf(id) << MotionEvent.ACTION_POINTER_INDEX_SHIFT), time);
+        } else if (action == 2) {
+            float[] at = digits.get(id); if (at == null) return; at[0] = x; at[1] = y;
+            sendFingers(MotionEvent.ACTION_MOVE, time);
+        } else {
+            if (!digits.containsKey(id)) return;
+            int idx = indexOf(id);
+            boolean last = digits.size() == 1;
+            sendFingers(action == 3 ? MotionEvent.ACTION_CANCEL : last ? MotionEvent.ACTION_UP : MotionEvent.ACTION_POINTER_UP | (idx << MotionEvent.ACTION_POINTER_INDEX_SHIFT), time);
+            digits.remove(id);
+            if (digits.isEmpty() || action == 3) { digits.clear(); fingerWin = null; touch = null; }
+        }
+    }
+    private int indexOf(int id) { int i = 0; for (int k : digits.keySet()) { if (k == id) return i; i++; } return 0; }
+    private void sendFingers(int action, long time) {
+        Win t = fingerWin; if (t == null || digits.isEmpty()) return;
+        int n = digits.size();
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[n];
+        int i = 0;
+        for (java.util.Map.Entry<Integer, float[]> e : digits.entrySet()) {
+            props[i] = new MotionEvent.PointerProperties();
+            props[i].id = e.getKey(); props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = e.getValue()[0]; coords[i].y = e.getValue()[1];
+            coords[i].pressure = (action & 0xff) == MotionEvent.ACTION_UP ? 0 : 1;
+            coords[i].size = 0.05f; coords[i].touchMajor = coords[i].touchMinor = 20;
+            i++;
+        }
+        MotionEvent e = MotionEvent.obtain(fingerDown, time, action, n, props, coords, 0, 0, 1f, 1f, 1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        e.offsetLocation(-t.frame.left, -t.frame.top);
+        if (!Sys.send(t.in, e)) e.recycle();
+    }
+
+    // ---- a gamepad (Tahap 3). Buttons are key events from device 2, the
+    // sticks one joystick motion event. Called by the runtime. ----
+    static void pad(String s) {
+        Wm w = get(); long now = SystemClock.uptimeMillis();
+        String[] v = s.split(" ");
+        if (w.focus == null || v.length < 2) return;
+        if (v[0].equals("b") && v.length >= 3) {
+            int action = Integer.parseInt(v[1]), code = Integer.parseInt(v[2]);
+            Sys.send(w.focus.in, new KeyEvent(now, now, action, code, 0, 0, 2, 0, 0, InputDevice.SOURCE_GAMEPAD));
+        } else if (v[0].equals("a") && v.length >= 9) {
+            MotionEvent.PointerProperties[] props = { new MotionEvent.PointerProperties() };
+            props[0].id = 0; props[0].toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
+            MotionEvent.PointerCoords[] coords = { new MotionEvent.PointerCoords() };
+            float[] ax = new float[8];
+            for (int i = 0; i < 8; i++) ax[i] = Float.parseFloat(v[i + 1]);
+            coords[0].setAxisValue(MotionEvent.AXIS_X, ax[0]);
+            coords[0].setAxisValue(MotionEvent.AXIS_Y, ax[1]);
+            coords[0].setAxisValue(MotionEvent.AXIS_Z, ax[2]);
+            coords[0].setAxisValue(MotionEvent.AXIS_RZ, ax[3]);
+            coords[0].setAxisValue(MotionEvent.AXIS_HAT_X, ax[4]);
+            coords[0].setAxisValue(MotionEvent.AXIS_HAT_Y, ax[5]);
+            coords[0].setAxisValue(MotionEvent.AXIS_LTRIGGER, ax[6]);
+            coords[0].setAxisValue(MotionEvent.AXIS_RTRIGGER, ax[7]);
+            coords[0].setAxisValue(MotionEvent.AXIS_BRAKE, ax[6]);
+            coords[0].setAxisValue(MotionEvent.AXIS_GAS, ax[7]);
+            MotionEvent e = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 1, props, coords, 0, 0, 1f, 1f, 2, 0, InputDevice.SOURCE_JOYSTICK, 0);
+            if (!Sys.send(w.focus.in, e)) e.recycle();
+        }
     }
     private void motion(Win t, int action, float x, float y, long down, long time) {
         finger(x, y, action == 1 ? 0 : 1);

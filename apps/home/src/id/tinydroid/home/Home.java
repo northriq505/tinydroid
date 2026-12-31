@@ -190,11 +190,14 @@ public class Home extends Activity {
             { "landscape", tr("Landscape"), null, "1", "0" },
             { "net", tr("Network"), null, "1", "0" },
             { "fps", tr("Frames per second"), null, "30", "60" },
+            { "keys", tr("Key mapping (WASD and mouse)"), null, "1", "0" },
+            { "joy", tr("Joystick side"), null, "left", "right" },
+            { "look", tr("Mouse look speed"), null, "0.5", "1", "2" },
         };
         List<String> l = new ArrayList<>();
         for (String[] r : rows) {
             String v = m.get(r[0]);
-            String shown = v == null ? tr("default") : r[0].equals("landscape") || r[0].equals("net") ? (v.equals("1") ? tr("on") : tr("off")) : r[0].equals("budget") ? v + " MB" : v;
+            String shown = v == null ? tr("default") : r[0].equals("landscape") || r[0].equals("net") || r[0].equals("keys") ? (v.equals("1") ? tr("on") : tr("off")) : r[0].equals("joy") ? (v.equals("right") ? tr("right") : tr("left")) : r[0].equals("budget") ? v + " MB" : v;
             l.add(r[1] + ": " + shown);
         }
         new AlertDialog.Builder(this).setTitle(a.label + " — " + tr("Profile")).setItems(l.toArray(new String[0]), (d, i) -> {
