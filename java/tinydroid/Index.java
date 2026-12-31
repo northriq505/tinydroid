@@ -323,10 +323,17 @@ final class Index {
     private boolean walked;
     boolean walked() { return walked; }
     /** Make the table as the folders are. */
+    private long shotsNext;
     synchronized void sync() {
         String[] l = Sys.stirred();
         boolean pc = walked && next > 0 && SystemClock.elapsedRealtime() > next;
-        if (l == null && walked && !pc) return;
+        // The computer writes screenshots straight into the storage, behind
+        // the guest's back: no stirred event ever names them, so without
+        // this look they stay invisible to Gallery until the next start
+        // (and the stale clipboard.png from before is what apps send).
+        boolean shots = walked && SystemClock.elapsedRealtime() > shotsNext;
+        if (shots) shotsNext = SystemClock.elapsedRealtime() + 1000;
+        if (l == null && walked && !pc && !shots) return;
         work(d -> {
             put = null; veiled.clear(); numbers.clear(); loud = walked; left = MOST;
             try {
@@ -359,6 +366,7 @@ final class Index {
                 for (int i = back.size() - 1; i >= 0; i--) { String[] r = back.get(i); if (new File(r[1]).isFile() && !new File(r[0]).exists()) renamed(r[0], r[1]); }
                 if (all) { walk(ROOT, 0, false, 0, made); if (!walked) expire(d); } else {
                     for (String p : look) look(p, made);
+                    if (shots) for (String dir : new String[] { ROOT + "/Pictures/Screenshots", ROOT + "/Pictures" }) if (new File(dir).isDirectory()) walk(dir, folder(dir), veiled(dir), 1, made);
                     if (pc) { long k = number(d, "SELECT _id FROM files WHERE _data=?", PC); if (k >= 0) pc(k, made); }
                 }
             } finally { if (put != null) put.close(); put = null; veiled.clear(); numbers.clear(); loud = true; fresh = false; }
