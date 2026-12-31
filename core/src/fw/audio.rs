@@ -30,8 +30,46 @@ pub struct Track {
     kind: usize, /* how loud each side was at last: what changes does so within a moment, or it would crack */ loud: Option<[f32; 2]>,
     session: u32, chain: Option<Box<super::effects::Chain>>,
 }
+/// A recording (Tahap 4a): the host microphone at 48 kHz stereo lands in `q`
+/// while `on`, and read() resamples it to what the app asked for.
+#[allow(dead_code)] // session/dir/field are kept for the getters that may come
+pub struct Rec {
+    rate: u32, ch: u32, fmt: u32, cap: usize, on: bool,
+    q: VecDeque<[i16; 2]>, // 48 kHz stereo, as captured
+    part: f64, last: [i16; 2], before: [i16; 2], have: bool, pos: u64,
+    marker: u32, period: u32, peer: u32, session: u32, device: i32, dir: i32, field: f32,
+}
+impl Rec {
+    /// One frame as the app wants it: mono is the average of the two sides.
+    fn frame(&self, v: [i16; 2]) -> [i16; 2] { if self.ch == 1 { let m = ((v[0] as i32 + v[1] as i32) / 2) as i16; [m, m] } else { v } }
+    /// Make up to `want` frames at the app's rate out of the captured ones.
+    /// Fewer come back when the microphone has not said that much yet.
+    fn emit(&mut self, want: usize, out: &mut Vec<[i16; 2]>) {
+        let step = RATE as f64 / self.rate as f64;
+        while out.len() < want {
+            if !self.have {
+                match self.q.front() { Some(v) => { self.before = *v; self.last = *v; self.have = true; self.part = 0.; } None => break }
+            }
+            // how many captured frames the next frame needs
+            if (self.part + step).floor() as usize > self.q.len() { break; }
+            self.part += step;
+            while self.part >= 1. {
+                match self.q.pop_front() {
+                    Some(v) => { self.before = self.last; self.last = v; self.part -= 1.; }
+                    None => { self.part = 0.; break; }
+                }
+            }
+            let f = if step == 1. { 1. } else { self.part as f32 };
+            let v = std::array::from_fn(|c| { let (b, l) = (self.before[c] as f32, self.last[c] as f32); (b + (l - b) * f).clamp(-32768., 32767.) as i16 });
+            out.push(self.frame(v));
+            self.pos += 1;
+        }
+    }
+    /// How many captured frames to keep at most: the app's buffer, or a second.
+    fn keep(&self) -> usize { (self.cap as u64 * RATE as u64 / self.rate as u64).max(RATE as u64) as usize }
+}
 #[derive(Default)]
-pub struct Audio { pub effects: super::effects::Effects, tracks: Vec<Rc<RefCell<Track>>>, at: u64, session: u32, out: Vec<i16>, /* how loud each kind of sound is: 0 to 1 */ levels: Option<[f32; 12]> }
+pub struct Audio { pub effects: super::effects::Effects, tracks: Vec<Rc<RefCell<Track>>>, recs: Vec<Rc<RefCell<Rec>>>, /* the host microphone is open for us; it failed and stays shut until the next startRecording */ mic_on: bool, mic_dead: bool, mic_buf: Vec<i16>, at: u64, session: u32, out: Vec<i16>, /* how loud each kind of sound is: 0 to 1 */ levels: Option<[f32; 12]> }
 impl Audio {
     /// The file with the volumes is another one.
     pub fn again(&mut self) { self.levels = None; }
@@ -144,11 +182,120 @@ fn advance(vm: &mut Vm) {
         wake_looper(vm, l);
     }
 }
+/// Open or close the host microphone, and say so where somebody can see it:
+/// the dot in the status bar, and the host window through `mic 1` / `mic 0`.
+/// Only start/stop is logged, never what was heard.
+fn mic_switch(vm: &mut Vm, on: bool) {
+    if vm.ext.fw.audio.mic_on == on { return; }
+    vm.ext.fw.audio.mic_on = on;
+    vm.host.mic(on);
+    vm.ext.fw.cmds.push(if on { "mic 1".into() } else { "mic 0".into() });
+    vm.ext.fw.ui.mic = on;
+    super::sysui::damage_bar(vm);
+    vm.log(4, "mic", if on { "microphone on" } else { "microphone off" });
+}
+fn rec_any_on(vm: &Vm) -> bool { vm.ext.fw.audio.recs.iter().any(|r| r.borrow().on) }
+/// The microphone follows the recordings: first start opens it, last
+/// stop/release closes it.
+fn mic_follow(vm: &mut Vm) {
+    let on = rec_any_on(vm);
+    if on && !vm.ext.fw.audio.mic_on && !vm.ext.fw.audio.mic_dead { mic_switch(vm, true); }
+    if !on && vm.ext.fw.audio.mic_on { mic_switch(vm, false); }
+}
+/// Take what the microphone heard and give it to every recording that is on.
+/// If capture is not there any more, the indicator goes off with it.
+fn capture(vm: &mut Vm) {
+    mic_follow(vm);
+    if !vm.ext.fw.audio.mic_on { return; }
+    let mut buf = std::mem::take(&mut vm.ext.fw.audio.mic_buf);
+    buf.clear();
+    let alive = vm.host.mic_pcm(&mut buf);
+    if !alive {
+        vm.ext.fw.audio.mic_buf = buf;
+        vm.ext.fw.audio.mic_dead = true;
+        mic_switch(vm, false);
+        return;
+    }
+    if !buf.is_empty() {
+        let recs: Vec<_> = vm.ext.fw.audio.recs.iter().filter(|r| r.borrow().on).cloned().collect();
+        for r in recs {
+            let mut r = r.borrow_mut();
+            for f in buf.chunks_exact(2) { r.q.push_back([f[0], f[1]]); }
+            let keep = r.keep();
+            while r.q.len() > keep { r.q.pop_front(); }
+        }
+    }
+    vm.ext.fw.audio.mic_buf = buf;
+}
 /// Called by the machine; returns when it wants to be called again.
 pub fn tick(vm: &mut Vm) -> u64 {
-    if vm.ext.fw.audio.tracks.is_empty() { return u64::MAX; }
+    if vm.ext.fw.audio.tracks.is_empty() && vm.ext.fw.audio.recs.is_empty() { return u64::MAX; }
     advance(vm);
-    if vm.ext.fw.audio.tracks.iter().any(|t| matches!(t.borrow().st, St::Playing | St::Draining)) { 10_000_000 } else { u64::MAX }
+    capture(vm);
+    if vm.ext.fw.audio.tracks.iter().any(|t| matches!(t.borrow().st, St::Playing | St::Draining)) || rec_any_on(vm) { 10_000_000 } else { u64::MAX }
+}
+fn rec_of(vm: &Vm, a: A) -> Option<Rc<RefCell<Rec>>> { let h = vm.get_field(a.r(0), "mNativeRecorderInJavaObj"); if h == 0 { None } else { Some(unsafe { &*(h as usize as *const Rc<RefCell<Rec>>) }.clone()) } }
+/// Tell a recording's own event handler (marker 2, new position 3, as in AudioRecord).
+fn rec_say(vm: &mut Vm, peer: u32, what: i32) {
+    let l = vm.ext.fw.main_looper;
+    if l == 0 || peer == 0 { return; }
+    let g = vm.globals[peer as usize];
+    let g2 = vm.global(g);
+    vm.ext.fw.loopers[l as usize].cbs.push_back(Cb::Call(g2, "Landroid/media/AudioRecord;", "postEventFromNative(Ljava/lang/Object;IIILjava/lang/Object;)V", vec![what as u32, 0, 0, 0]));
+    wake_looper(vm, l);
+}
+/// Copy recorded samples out; `size` is in the units of the array kind:
+/// 0 byte, 1 short, 2 float, 3 direct buffer (bytes). Returns units taken
+/// (negative: an AudioRecord error), or waits for the microphone to say more.
+fn read(vm: &mut Vm, a: A, dst: &dyn Fn(&Vm) -> *mut u8, units: usize, block: bool, kind: u8) -> Result<i64, Trap> {
+    vm.hurry(-16);
+    let r = match rec_of(vm, a) { Some(r) => r, None => {
+        // released while this one waited: then what it already has is the answer
+        let th = vm.t();
+        if th.nstate != 0 { th.wake_at = u64::MAX; return Ok(th.saved as i64); }
+        return Ok(-3);
+    } };
+    capture(vm);
+    let th = vm.t();
+    if th.nstate == 0 { th.nstate = 1; th.saved = 0; }
+    let done_units = th.saved as usize;
+    let (frames, frame_units, on, rate, p0, peer, marker, period) = {
+        let mut x = r.borrow_mut();
+        let fu = match kind { 0 | 3 => x.ch as usize * size(x.fmt), _ => x.ch as usize };
+        let want = (units / fu).saturating_sub(done_units / fu);
+        let p0 = x.pos;
+        let mut frames = Vec::new();
+        if x.on { x.emit(want, &mut frames); }
+        (frames, fu, x.on, x.rate, p0, x.peer, x.marker, x.period)
+    };
+    if !frames.is_empty() {
+        let (ch, fmt) = { let x = r.borrow(); (x.ch as usize, x.fmt) };
+        let base = unsafe { dst(vm).add(match kind { 0 | 3 => done_units, 1 => done_units * 2, _ => done_units * 4 }) };
+        for (i, f) in frames.iter().enumerate() {
+            for c in 0..ch {
+                let v = if c < 2 { f[c] } else { 0 };
+                unsafe {
+                    match kind {
+                        0 | 3 => { let p = base.add((i * ch + c) * size(fmt)); match fmt { 3 => *p = ((v >> 8) + 128) as u8, 4 => std::ptr::copy_nonoverlapping((v as f32 / 32768.).to_le_bytes().as_ptr(), p, 4), _ => std::ptr::copy_nonoverlapping(v.to_le_bytes().as_ptr(), p, 2) } }
+                        1 => std::ptr::copy_nonoverlapping(v.to_le_bytes().as_ptr(), base.add((i * ch + c) * 2), 2),
+                        _ => std::ptr::copy_nonoverlapping((v as f32 / 32768.).to_le_bytes().as_ptr(), base.add((i * ch + c) * 4), 4),
+                    }
+                }
+            }
+        }
+        th.saved += (frames.len() * frame_units) as u32;
+        let p1 = p0 + frames.len() as u64;
+        if marker != 0 && p0 < marker as u64 && p1 >= marker as u64 { rec_say(vm, peer, 2); }
+        if period != 0 && p0 / period as u64 != p1 / period as u64 { rec_say(vm, peer, 3); }
+    }
+    let saved = th.saved as i64;
+    if th.saved as usize >= units / frame_units * frame_units || !block { th.wake_at = u64::MAX; return Ok(saved); }
+    if !on { th.wake_at = u64::MAX; return Ok(if saved > 0 { saved } else { -3 }); }
+    if vm.ext.fw.audio.mic_dead || !vm.ext.fw.audio.mic_on { th.wake_at = u64::MAX; return Ok(if saved > 0 { saved } else { -6 }); }
+    // sleep until a good part of the rest has been said, at most 20 ms
+    let missing = (units / frame_units).saturating_sub(th.saved as usize / frame_units) as u64;
+    th.wake_at = vm.host.now() + (missing * 1_000_000_000 / rate as u64).clamp(1_000_000, 20_000_000);
+    Err(Trap::Block(Wait::Sleep))
 }
 /// Copy samples in; `n` bytes at `p`. Returns bytes taken, or waits for room.
 fn write(vm: &mut Vm, a: A, bytes: &dyn Fn(&Vm) -> *const u8, n: usize, block: bool) -> Result<usize, Trap> {
@@ -292,6 +439,95 @@ pub fn register(n: &mut Nats) {
     });
     n.n("native_setOutputDevice", |_, _| Ok(1));
     n.n("native_getPortId", |_, _| Ok(1));
+
+    // Recording (Tahap 4a): the Windows microphone, lent to AudioRecord.
+    // Signatures as in the framework image (classes2.dex, AudioRecord).
+    n.class("Landroid/media/AudioRecord;");
+    n.n("native_get_min_buff_size", |_, a| { let b = match a.i(2) { 3 => 1, 2 => 2, 4 => 4, _ => return Ok(-2i32 as u32 as u64) }; if !(4000..=192_000).contains(&a.i(0)) { return Ok(-2i32 as u32 as u64); } Ok(((a.i(0) / 25).max(256) * a.i(1).max(1) * b) as u64) });
+    n.n("native_setup", |vm, a| {
+        // this, weak this, attributes, int[] rate, channel mask, index mask, format, bytes, int[] session, op package, native object
+        // No permission or no microphone: fail as when the microphone is taken (-20).
+        let pkg = vm.ext.fw.pkg.clone();
+        let granted = !pkg.is_empty() && vm.ext.files.slurp(&format!("/data/system/grants/{pkg}")).map_or(false, |b| String::from_utf8_lossy(&b).lines().any(|l| l.trim() == "android.permission.RECORD_AUDIO"));
+        if !granted || !vm.host.has_mic() { return Ok(-20i32 as u32 as u64); }
+        let r = vm.heap.r32(a.r(3), 8);
+        let r = if r == 0 { RATE } else { r };
+        if !(4000..=192000).contains(&r) { return Ok(-20i32 as u32 as u64); }
+        vm.heap.w32(a.r(3), 8, r);
+        let ch = if a.u(5) != 0 { a.u(5).count_ones() } else { a.u(4).count_ones() };
+        if ch == 0 || ch > 8 { return Ok(-17i32 as u32 as u64); }
+        let fmt = match a.u(6) { 0 | 1 => 2, f => f };
+        if !matches!(fmt, 2 | 3 | 4) { return Ok(-18i32 as u32 as u64); }
+        if a.u(7) == 0 { return Ok(-16i32 as u32 as u64); }
+        if vm.heap.r32(a.r(8), 8) == 0 { vm.ext.fw.audio.session += 8; let s = vm.ext.fw.audio.session; vm.heap.w32(a.r(8), 8, s); }
+        let peer = vm.global(a.r(1));
+        let cap = (a.u(7) as usize / (ch as usize * size(fmt))).max(r as usize / 50);
+        let rec = Rc::new(RefCell::new(Rec { rate: r, ch, fmt, cap, on: false, q: VecDeque::new(), part: 0., last: [0; 2], before: [0; 2], have: false, pos: 0, marker: 0, period: 0, peer, session: vm.heap.r32(a.r(8), 8), device: 2, dir: 0, field: 0. }));
+        vm.ext.fw.audio.recs.push(rec.clone());
+        vm.set_field(a.r(0), "mNativeRecorderInJavaObj", crate::handle(rec));
+        Ok(0)
+    });
+    fn rec_free(vm: &mut Vm, a: A) -> NRes {
+        let h = vm.get_field(a.r(0), "mNativeRecorderInJavaObj");
+        if h == 0 { return Ok(0); }
+        vm.set_field(a.r(0), "mNativeRecorderInJavaObj", 0);
+        let r = *unsafe { Box::from_raw(h as usize as *mut Rc<RefCell<Rec>>) };
+        vm.ext.fw.audio.recs.retain(|x| !Rc::ptr_eq(x, &r));
+        let p = std::mem::take(&mut r.borrow_mut().peer);
+        r.borrow_mut().on = false;
+        r.borrow_mut().q.clear();
+        if p != 0 { vm.drop_global(p); }
+        mic_follow(vm);
+        Ok(0)
+    }
+    n.n("native_release", rec_free);
+    n.n("native_finalize", rec_free);
+    n.n("native_start", |vm, a| {
+        let r = match rec_of(vm, a) { Some(r) => r, None => return Ok(-3i32 as u32 as u64) };
+        if !vm.host.has_mic() { return Ok(-20i32 as u32 as u64); }
+        { let mut x = r.borrow_mut(); if !x.on { x.on = true; x.q.clear(); x.part = 0.; x.have = false; x.pos = 0; } }
+        // a new recording may try the microphone again after a failure
+        if !vm.ext.fw.audio.mic_on { vm.ext.fw.audio.mic_dead = false; }
+        mic_follow(vm);
+        Ok(0)
+    });
+    n.n("native_stop", |vm, a| {
+        if let Some(r) = rec_of(vm, a) { let mut x = r.borrow_mut(); x.on = false; x.q.clear(); }
+        mic_follow(vm);
+        Ok(0)
+    });
+    n.n("native_read_in_byte_array", |vm, a| { let r = a.r(1); let o = a.u(2) as usize; read(vm, a, &move |vm| unsafe { vm.heap.ptr(r).add(8 + o) }, a.u(3) as usize, a.z(4), 0).map(|n| n as u64) });
+    n.n("native_read_in_short_array", |vm, a| { let r = a.r(1); let o = a.u(2) as usize; read(vm, a, &move |vm| unsafe { vm.heap.ptr(r).add(8 + o * 2) }, a.u(3) as usize, a.z(4), 1).map(|n| n as u64) });
+    n.n("native_read_in_float_array", |vm, a| { let r = a.r(1); let o = a.u(2) as usize; read(vm, a, &move |vm| unsafe { vm.heap.ptr(r).add(8 + o * 4) }, a.u(3) as usize, a.z(4), 2).map(|n| n as u64) });
+    n.n("native_read_in_direct_buffer", |vm, a| { let r = a.r(1); if vm.get_field(r, "address") == 0 { return err("Ljava/lang/IllegalArgumentException;", "ByteBuffer is not direct"); } read(vm, a, &move |vm| (vm.get_field(r, "address") as usize + vm.get_field(r, "position") as usize) as *mut u8, a.u(2) as usize, a.z(3), 3).map(|n| n as u64) });
+    fn rec_with(vm: &mut Vm, a: A, f: impl FnOnce(&mut Rec) -> i64) -> NRes { Ok(rec_of(vm, a).map_or(-3, |r| f(&mut r.borrow_mut())) as u64) }
+    n.n("native_get_buffer_size_in_frames", |vm, a| rec_with(vm, a, |r| r.cap as i64));
+    n.n("native_getBufferSizeInFrames", |vm, a| rec_with(vm, a, |r| r.cap as i64));
+    n.n("native_set_marker_pos", |vm, a| rec_with(vm, a, |r| { r.marker = a.u(1); 0 }));
+    n.n("native_get_marker_pos", |vm, a| rec_with(vm, a, |r| r.marker as i64));
+    n.n("native_set_pos_update_period", |vm, a| rec_with(vm, a, |r| { r.period = a.u(1); 0 }));
+    n.n("native_get_pos_update_period", |vm, a| rec_with(vm, a, |r| r.period as i64));
+    n.n("native_setInputDevice", |vm, a| rec_with(vm, a, |r| { r.device = a.i(1); 1 }));
+    n.n("native_getInputDevice", |vm, a| rec_with(vm, a, |r| r.device as i64));
+    n.n("native_getRoutedDeviceId", |vm, a| rec_with(vm, a, |r| r.device as i64));
+    n.n("native_getPortId", |_, _| Ok(2));
+    n.n("native_get_timestamp", |vm, a| {
+        capture(vm);
+        let r = match rec_of(vm, a) { Some(r) => r, None => return Ok(-3i32 as u32 as u64) };
+        let (p, on) = { let x = r.borrow(); (x.pos, x.on) };
+        if p == 0 || !on { return Ok(-7i32 as u32 as u64); }
+        let at = vm.host.now();
+        for (i, v) in [p, at].into_iter().enumerate() { vm.heap.w32(a.r(1), 8 + i as u32 * 8, v as u32); vm.heap.w32(a.r(1), 12 + i as u32 * 8, (v >> 32) as u32); }
+        Ok(0)
+    });
+    n.n("native_set_preferred_microphone_direction", |vm, a| rec_with(vm, a, |r| { r.dir = a.i(1); 0 }));
+    n.n("native_set_preferred_microphone_field_dimension", |vm, a| rec_with(vm, a, |r| { r.field = a.f(1); 0 }));
+    n.n("native_get_active_microphones", |_, _| Ok(0));
+    n.n("native_get_hal_frame_count", |_, _| Ok(480));
+    n.n("native_get_hal_sample_rate", |_, _| Ok(RATE as u64));
+    n.n("native_enableDeviceCallback", |_, _| Ok(0));
+    n.n("native_disableDeviceCallback", |_, _| Ok(0));
+    n.n("native_getMetrics", |_, _| Ok(0));
 }
 
 /// A track without Java, for OpenSL ES and AAudio (a64/sound.rs)
@@ -327,4 +563,40 @@ impl Voice {
     pub fn volume(&self, l: f32, r: f32) { self.0.borrow_mut().vol = [l, r]; }
     pub fn rate(&self, vm: &mut Vm, r: u32) { advance(vm); self.0.borrow_mut().rate = r; }
     pub fn close(self, vm: &mut Vm) { vm.ext.fw.audio.tracks.retain(|x| !Rc::ptr_eq(x, &self.0)); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rec(rate: u32, ch: u32) -> Rec { Rec { rate, ch, fmt: 2, cap: 4096, on: true, q: VecDeque::new(), part: 0., last: [0; 2], before: [0; 2], have: false, pos: 0, marker: 0, period: 0, peer: 0, session: 0, device: 2, dir: 0, field: 0. } }
+    #[test]
+    fn resample_down_to_16k_mono() {
+        let mut r = rec(16000, 1);
+        for i in 0..48 { r.q.push_back([i * 100, i * 100 + 50]); }
+        let mut out = vec![];
+        r.emit(16, &mut out);
+        assert_eq!(out.len(), 16);
+        // mono is the average; frames go forward in time
+        assert!(out.windows(2).all(|w| w[1][0] > w[0][0]));
+        assert_eq!(out[0][0], out[0][1]);
+        assert_eq!(r.pos, 16);
+    }
+    #[test]
+    fn resample_up_and_stereo() {
+        let mut r = rec(96000, 2);
+        for i in 0..10 { r.q.push_back([i * 1000, -i * 1000]); }
+        let mut out = vec![];
+        r.emit(12, &mut out);
+        assert_eq!(out.len(), 12);
+        assert!(out.windows(2).all(|w| w[1][0] >= w[0][0] && w[1][1] <= w[0][1]));
+    }
+    #[test]
+    fn emit_waits_for_more() {
+        let mut r = rec(48000, 2);
+        r.q.push_back([7, -7]);
+        let mut out = vec![];
+        r.emit(4, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0], [7, -7]);
+    }
 }
