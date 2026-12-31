@@ -133,7 +133,18 @@ final class Ndk {
             case 36: return add(new Format(p.c.getOutputFormat(i)));
             case 37: case 38: synchronized (p.out) { p.out.remove(i); } if (op == 37) p.c.releaseOutputBuffer(i, (c & 1) != 0); else p.c.releaseOutputBuffer(i, c); return OK;
             case 39: { Surface s = window(b), old = p.s; p.c.setOutputSurface(s); p.s = s; if (old != null) old.release(); return OK; }
-            case 40: return OK;
+            case 40: { // AMediaCodec_setParameters: the same words Java uses
+                Format m = (Format) get(b); if (m == null) return WRONG;
+                android.os.Bundle bundle = new android.os.Bundle();
+                for (String k : new String[] { "video-bitrate", "request-sync-frame", "video-framerate" }) {
+                    if (!m.f.containsKey(k)) continue;
+                    int t = m.f.getValueTypeForKey(k);
+                    if (t == MediaFormat.TYPE_INTEGER) bundle.putInt(k, m.f.getInteger(k));
+                    else if (t == MediaFormat.TYPE_LONG) bundle.putLong(k, m.f.getLong(k));
+                    else if (t == MediaFormat.TYPE_FLOAT) bundle.putFloat(k, m.f.getFloat(k));
+                }
+                p.c.setParameters(bundle); return OK;
+            }
             case 41: { byte[] n = p.c.getName().getBytes(StandardCharsets.UTF_8); long q = mem.allocateMemory(n.length + 1); for (int k = 0; k < n.length; k++) mem.putByte(q + k, n[k]); mem.putByte(q + n.length, (byte) 0); mem.putLong(b, q); return OK; }
             case 42: if (b != 0) mem.freeMemory(b); return OK;
         }

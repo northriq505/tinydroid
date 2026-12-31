@@ -2,6 +2,7 @@
 pub mod api;
 pub mod browser;
 pub mod cam;
+pub mod enc;
 pub mod carry;
 pub mod check;
 pub mod code;

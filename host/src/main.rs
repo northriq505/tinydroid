@@ -90,6 +90,22 @@ impl Host for H {
     fn cam(&mut self, on: bool) { os::cam::set(on) }
     #[cfg(windows)]
     fn cam_frame(&mut self, out: &mut Vec<u8>, since: u64) -> (bool, Option<(i32, i32, u64)>) { os::cam::frame(out, since) }
+    #[cfg(windows)]
+    fn has_enc(&self) -> bool { os::enc::has() }
+    #[cfg(windows)]
+    fn enc_open(&mut self, w: i32, h: i32, fps: i32, bitrate: i32, profile: i32, gop: i32, cbr: bool) -> i64 { os::enc::open(w, h, fps, bitrate, profile, gop, cbr) }
+    #[cfg(windows)]
+    fn enc_csd(&mut self, id: i64, out: &mut Vec<u8>) -> bool { os::enc::csd(id, out) }
+    #[cfg(windows)]
+    fn enc_name(&mut self, id: i64, out: &mut String) { os::enc::name(id, out) }
+    #[cfg(windows)]
+    fn enc_push(&mut self, id: i64, nv12: &[u8], pts_us: i64, eos: bool) -> bool { os::enc::push(id, nv12, pts_us, eos) }
+    #[cfg(windows)]
+    fn enc_poll(&mut self, id: i64, out: &mut Vec<u8>) -> Option<(i64, i32)> { os::enc::poll(id, out) }
+    #[cfg(windows)]
+    fn enc_param(&mut self, id: i64, bitrate: i32, sync: bool) { os::enc::param(id, bitrate, sync) }
+    #[cfg(windows)]
+    fn enc_close(&mut self, id: i64) { os::enc::close(id) }
     fn font(&mut self, script: &str) -> Option<(&'static [u8], usize)> { self.fonts.find(script) }
     fn audio(&mut self, pcm: &[i16]) { self.sound.borrow_mut().pcm.extend_from_slice(pcm) }
     /// While a computer sleeps, the clock of Windows goes on and that of Linux stands still. Apps know the latter:

@@ -364,6 +364,31 @@ pub trait Host {
     /// (alive, (width, height, frame number)). Alive is false when there
     /// is no camera to be had, so no indicator may claim it is on.
     fn cam_frame(&mut self, _out: &mut Vec<u8>, _since: u64) -> (bool, Option<(i32, i32, u64)>) { (false, None) }
+    /// Is there an H.264 encoder on this computer? (Tahap 4c: the Windows
+    /// Media Foundation encoder, lent to MediaCodec while an app encodes.
+    /// The codec is only listed when this is true.)
+    fn has_enc(&self) -> bool { false }
+    /// Open an encoder for NV12 frames of this size: an id, or 0 for none.
+    /// `profile` is an eAVEncH264VProfile value (66 baseline, 77 main,
+    /// 100 high, 256 constrained baseline), `gop` the seconds between key
+    /// frames (0: the encoder's own choice).
+    fn enc_open(&mut self, _w: i32, _h: i32, _fps: i32, _bitrate: i32, _profile: i32, _gop: i32, _cbr: bool) -> i64 { 0 }
+    /// The sequence header (SPS and PPS, Annex B) of an open encoder.
+    fn enc_csd(&mut self, _id: i64, _out: &mut Vec<u8>) -> bool { false }
+    /// What the encoder is called on this computer, for the log.
+    fn enc_name(&mut self, _id: i64, _out: &mut String) {}
+    /// One NV12 frame (tight, width*height*3/2 bytes) at this time in us;
+    /// with `eos` the stream ends after it (the frame may be empty).
+    /// False: the encoder is gone.
+    fn enc_push(&mut self, _id: i64, _nv12: &[u8], _pts_us: i64, _eos: bool) -> bool { false }
+    /// The next encoded picture into `out`: (time in us, flags as
+    /// MediaCodec has them: 1 key frame, 4 end of stream). None: nothing
+    /// is ready yet; ask again. Never waits.
+    fn enc_poll(&mut self, _id: i64, _out: &mut Vec<u8>) -> Option<(i64, i32)> { None }
+    /// A new bit rate in bit/s (0: keep it), and/or the next frame a key frame.
+    fn enc_param(&mut self, _id: i64, _bitrate: i32, _sync: bool) {}
+    /// Close an encoder; what it still holds is thrown away.
+    fn enc_close(&mut self, _id: i64) {}
     /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
     fn web(&mut self, _cmd: &str) -> bool { false }
     /// The next thing it has said: the number of a page, and a message of the DevTools protocol.

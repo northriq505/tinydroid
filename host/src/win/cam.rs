@@ -29,13 +29,13 @@ static PROBED: AtomicU64 = AtomicU64::new(0);
 struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
 const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> Guid { Guid { a, b, c, d } }
 // mfapi.h / mfidl.h, as Windows has them
-const DEVSOURCE_TYPE: Guid = guid(0xc60ac5fe, 0x252a, 0x478f, [0xa0, 0xef, 0xbc, 0x8f, 0x56, 0x0c, 0x5e, 0x31]);
-const DEVSOURCE_VIDCAP: Guid = guid(0x8ac3587a, 0x4ae7, 0x42d8, [0x99, 0xe0, 0x0a, 0x60, 0xb3, 0xee, 0xf9, 0x0f]);
+const DEVSOURCE_TYPE: Guid = guid(0xc60ac5fe, 0x252a, 0x478f, [0xa0, 0xef, 0xbc, 0x8f, 0xa5, 0xf7, 0xca, 0xd3]);
+const DEVSOURCE_VIDCAP: Guid = guid(0x8ac3587a, 0x4ae7, 0x42d8, [0x99, 0xe0, 0x0a, 0x60, 0x13, 0xee, 0xf9, 0x0f]);
 const MT_MAJOR: Guid = guid(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]);
 const MT_SUBTYPE: Guid = guid(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5]);
-const MT_FRAME_SIZE: Guid = guid(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72, 0x03, 0x08, 0x2a, 0x0f, 0x09]);
-const MT_FRAME_RATE: Guid = guid(0xc459a2e8, 0x3d2c, 0x4e44, [0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0x62]);
-const MT_STRIDE: Guid = guid(0x644b4e48, 0x1e02, 0x4516, [0xb0, 0xe8, 0xe2, 0x13, 0xe1, 0x33, 0x6c, 0x99]);
+const MT_FRAME_SIZE: Guid = guid(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d]);
+const MT_FRAME_RATE: Guid = guid(0xc459a2e8, 0x3d2c, 0x4e44, [0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0]);
+const MT_STRIDE: Guid = guid(0x644b4e48, 0x1e02, 0x4516, [0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6]);
 const MEDIA_VIDEO: Guid = guid(0x73646976, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]);
 const FMT_NV12: Guid = guid(0x3231564e, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]);
 const FMT_YUY2: Guid = guid(0x32595559, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]);
@@ -310,9 +310,9 @@ unsafe extern "system" fn capture(a: *mut std::ffi::c_void) -> u32 {
         let dev = first_device(m);
         if !dev.is_null() {
             // IMFActivate::ActivateObject(IID_IMFMediaSource)
-            let iid = guid(0x279a808d, 0xaec7, 0x40c8, [0x9c, 0x6b, 0xa6, 0x35, 0x2c, 0x78, 0x6d, 0xaf]);
+            let iid = guid(0x279a808d, 0xaec7, 0x40c8, [0x9c, 0x6b, 0xa6, 0xb4, 0x92, 0xc7, 0x8a, 0x66]);
             let mut source: Com = std::ptr::null_mut();
-            let f: unsafe extern "system" fn(Com, *const Guid, *mut Com) -> i32 = std::mem::transmute(call(dev, 32));
+            let f: unsafe extern "system" fn(Com, *const Guid, *mut Com) -> i32 = std::mem::transmute(call(dev, 33));
             if f(dev, &iid, &mut source) >= 0 && !source.is_null() {
                 let mut reader: Com = std::ptr::null_mut();
                 if (m.create_reader)(source, std::ptr::null_mut(), &mut reader) >= 0 && !reader.is_null() {
@@ -338,7 +338,7 @@ unsafe extern "system" fn capture(a: *mut std::ffi::c_void) -> u32 {
                             }
                             if !sample.is_null() {
                                 let mut buf: Com = std::ptr::null_mut();
-                                let conv: unsafe extern "system" fn(Com, *mut Com) -> i32 = std::mem::transmute(call(sample, 40));
+                                let conv: unsafe extern "system" fn(Com, *mut Com) -> i32 = std::mem::transmute(call(sample, 41));
                                 if conv(sample, &mut buf) >= 0 && !buf.is_null() {
                                     let (mut p, mut most, mut len) = (std::ptr::null_mut::<u8>(), 0u32, 0u32);
                                     let lock: unsafe extern "system" fn(Com, *mut *mut u8, *mut u32, *mut u32) -> i32 = std::mem::transmute(call(buf, 3));
