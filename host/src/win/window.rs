@@ -924,7 +924,7 @@ pub fn pump(m: &mut Machine) {
     if t.pad.is_none() { t.pad = Some(Box::default()); }
     if let Some(p) = &mut t.pad {
         let (lines, arrived) = p.poll();
-        for l in lines { t.input.push(In::Pad(l)); }
+        for l in lines { if l.starts_with("b ") { eprintln!("gamepad {l}"); } t.input.push(In::Pad(l)); }
         if let Some(on) = arrived { eprintln!("gamepad {}", if on { "connected" } else { "gone" }); t.asks.push(Ask::Say(if on { tr!("Gamepad connected.").into() } else { tr!("Gamepad disconnected.").into() })); }
     }
     for i in std::mem::take(&mut t.input) { match i { In::Touch(a, x, y, id) => m.touch_id(a, x, y, id), In::Pad(l) => m.pad(&l), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }

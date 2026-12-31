@@ -74,9 +74,43 @@ public final class Misc {
                 kc.setAccessible(true);
                 KeyCharacterMap m = kc.newInstance((long) (id + 2));
                 boolean kb = id == -1, pad = id == 2;
-                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, pad ? "Tinydroid Gamepad" : kb ? "Virtual" : "Touch", 0x045e, 0x028e, pad ? "pad" : kb ? "kbd" : "touch", false, pad ? InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK : kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
+                // The pad presents as the Xbox pad XInput already says it is:
+                // games (Unity above all) match a layout by name, vendor,
+                // product and descriptor, and ask the device what axes and
+                // buttons it has before they believe its events. A device
+                // with no motion ranges and no keys is not a joystick to
+                // them, however its events are labelled.
+                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, pad ? "Microsoft X-Box 360 pad" : kb ? "Virtual" : "Touch", 0x045e, 0x028e, pad ? "0123456789abcdef0123456789abcdef01234567" : kb ? "kbd" : "touch", pad, pad ? InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK : kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
+                if (pad) ranges(d);
                 return d;
             } catch (Exception e) { android.util.Log.w("tinydroid", "input device", e); return null; }
+        }
+        /** The sticks and triggers the pad sends, as a real pad declares them. */
+        private static void ranges(InputDevice d) {
+            try {
+                java.lang.reflect.Constructor<?> rc = null;
+                for (java.lang.reflect.Constructor<?> k : InputDevice.MotionRange.class.getDeclaredConstructors()) if (k.getParameterCount() == 7) rc = k;
+                rc.setAccessible(true);
+                java.lang.reflect.Field f = InputDevice.class.getDeclaredField("mMotionRanges");
+                f.setAccessible(true);
+                @SuppressWarnings("unchecked") List<Object> list = (List<Object>) f.get(d);
+                if (list == null) { list = new ArrayList<>(); f.set(d, list); }
+                int src = InputDevice.SOURCE_JOYSTICK;
+                int[] stick = { MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y };
+                for (int axis : stick) list.add(rc.newInstance(axis, src, -1f, 1f, 0.18f, 0f, 0.0039f));
+                int[] trigger = { MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS };
+                for (int axis : trigger) list.add(rc.newInstance(axis, src, 0f, 1f, 0f, 0f, 0.0039f));
+            } catch (Exception e) { android.util.Log.w("tinydroid", "input ranges", e); }
+        }
+        /** The pad has every button it sends; nothing else claims keys. */
+        public boolean hasKeys(int id, int sourceMask, int[] keys, boolean[] out) {
+            if (keys == null || out == null) return false;
+            for (int i = 0; i < keys.length && i < out.length; i++) {
+                int k = keys[i];
+                out[i] = id == 2 && (k >= KeyEvent.KEYCODE_DPAD_UP && k <= KeyEvent.KEYCODE_DPAD_RIGHT
+                    || k >= KeyEvent.KEYCODE_BUTTON_A && k <= KeyEvent.KEYCODE_BUTTON_MODE);
+            }
+            return true;
         }
     }
     public abstract static class User extends IUserManager.Stub {
