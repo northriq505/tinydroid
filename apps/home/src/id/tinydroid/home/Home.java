@@ -144,12 +144,14 @@ public class Home extends Activity {
         if (!a.system) l.add(tr("Uninstall"));
         l.add(tr("Desktop shortcut"));
         l.add(tr("Profile"));
+        l.add(tr("Snapshots"));
         new AlertDialog.Builder(this).setTitle(a.label + " " + a.version).setItems(l.toArray(new String[0]), (d, i) -> {
             String what = l.get(i);
             if (what.equals(tr("Open"))) open(a);
             else if (what.equals(tr("Clear data"))) { Apps.clear(a); Toast.makeText(this, tr("Cleared the data of {0}", a.label), 0).show(); }
             else if (what.equals(tr("Uninstall"))) { Apps.remove(a); reload(); }
             else if (what.equals(tr("Desktop shortcut"))) Sys.host("shortcut " + a.pkg + "\t" + a.label.replace('\t', ' ') + "\t" + a.file);
+            else if (what.equals(tr("Snapshots"))) Snap.show(this, a);
             else profile(a);
         }).show();
     }

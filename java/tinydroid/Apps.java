@@ -233,7 +233,8 @@ public final class Apps {
             return null;
         }
     }
-    static void rm(File f) {
+    /** Delete a file or a whole folder; what a link leads to stays. */
+    public static void rm(File f) {
         // what a link leads to stays
         try { if (android.system.OsConstants.S_ISLNK(android.system.Os.lstat(f.getPath()).st_mode)) { f.delete(); return; } } catch (android.system.ErrnoException e) { return; }
         File[] l = f.listFiles(); if (l != null) for (File x : l) rm(x); f.delete(); }

@@ -8,6 +8,7 @@
 macro_rules! eprintln { ($($a:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($a)*); }} }
 macro_rules! println { ($($a:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stdout(), $($a)*); }} }
 mod own;
+mod note;
 mod profile;
 mod old;
 mod ahead;
@@ -984,6 +985,12 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         let d = std::env::var("TINYDROID_DATA").unwrap_or_else(|_| o.data.clone());
                         let t: String = match os::shortcut::make(&d, v[0], v[1], v[2]) { Ok(_) => tr!("The shortcut is on the Desktop.").into(), Err(e) => tr!("The shortcut could not be made: {0}", e) };
                         tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4000);
+                    }
+                }
+                Event::Other(s) if s.starts_with("note ") => {
+                    if let Some((pkg, label, title, text)) = note::parse(&s) {
+                        eprintln!("note: {pkg} ({label}) title {} chars, text {} chars", title.chars().count(), text.chars().count());
+                        w::note(if label.is_empty() { &pkg } else { &label }, &title, &text);
                     }
                 }
                 Event::Other(s) if s.starts_with("caret ") => { let v: Vec<i32> = s.split(' ').filter_map(|n| n.parse().ok()).collect(); if let [l, t, r, b] = v[..] { w::caret(l, t, r, b); } }

@@ -1080,3 +1080,95 @@ Aplikasi ini macet saat dibuka.
 
 Go back to the home screen?
 Kembali ke beranda?
+
+# ---- Desktop shortcut, profile, snapshots (fork) ----
+
+Desktop shortcut
+Pintasan di Desktop
+
+Profile
+Profil
+
+Snapshots
+Snapshot
+
+Memory budget
+Batas memori
+
+Density (dpi)
+Kepadatan (dpi)
+
+Network
+Jaringan
+
+default
+bawaan
+
+on
+hidup
+
+off
+mati
+
+Profile saved. It applies the next time {0} opens.
+Profil tersimpan. Berlaku saat {0} dibuka berikutnya.
+
+The shortcut is on the Desktop.
+Pintasannya ada di Desktop.
+
+The shortcut could not be made: {0}
+Pintasan tidak bisa dibuat: {0}
+
+Save snapshot now
+Simpan snapshot sekarang
+
+before a restore
+sebelum restore
+
+Delete a snapshot…
+Hapus snapshot…
+
+A snapshot is a zip of this app's data, without its caches, in TinydroidSnapshots on the shared storage. It can contain private things like chats. It stays on this computer. Tap one to restore it; the data that is there now is saved first, as a "before a restore" snapshot.
+Snapshot adalah zip data aplikasi ini, tanpa cache, di TinydroidSnapshots pada penyimpanan bersama. Isinya bisa hal pribadi seperti chat. Tetap di komputer ini. Ketuk satu untuk me-restore-nya; data yang ada sekarang disimpan dulu sebagai snapshot "sebelum restore".
+
+Delete a snapshot
+Hapus snapshot
+
+Delete this snapshot?
+Hapus snapshot ini?
+
+Keep
+Simpan
+
+Restore this snapshot?
+Restore snapshot ini?
+
+The data of {0} goes back to {1}. What is there now is saved first, so this can be undone.
+Data {0} kembali ke {1}. Data yang ada sekarang disimpan dulu, jadi ini bisa dibatalkan.
+
+Restore
+Restore
+
+Saving snapshot of {0}…
+Menyimpan snapshot {0}…
+
+Snapshot saved: {0}
+Snapshot tersimpan: {0}
+
+Snapshot failed: {0}
+Snapshot gagal: {0}
+
+Restoring {0}…
+Me-restore {0}…
+
+Restored. The data from before is saved as a "before a restore" snapshot.
+Sudah di-restore. Data sebelumnya tersimpan sebagai snapshot "sebelum restore".
+
+Restore failed ({0}). The data from before was put back.
+Restore gagal ({0}). Data sebelumnya sudah dikembalikan.
+
+Restore failed ({0}), and putting the old data back failed too. The copy is in TinydroidSnapshots.
+Restore gagal ({0}), dan mengembalikan data lama juga gagal. Salinannya ada di TinydroidSnapshots.
+
+Restore failed: {0}. Nothing was changed.
+Restore gagal: {0}. Tidak ada yang berubah.
