@@ -32,12 +32,14 @@ struct State {
     game: bool, how: u8, /* when the mouse has moved last and where, and whether one sees it */ mouse: (i32, i32), moved: Option<Instant>, gone: bool,
     /* the text the clipboard of the device and of the computer last agreed on: whoever copies anew wins */
     clip: String, clip_img: u64, clip_img_path: String,
+    /// a tray icon is there, for the balloons of app notifications (Tahap 2)
+    tray: bool,
 }
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(),
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false,
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -49,6 +51,8 @@ const DIM: u32 = 0x8f7d6b;
 const LIT: u32 = 0x432418;
 /// The successor shows itself: this process is not needed any more.
 const GONE: u32 = 0x8001;
+/// The tray icon speaks: a click on it, or on its balloon
+const TRAY: u32 = 0x8003;
 
 /// Before anything asks for sizes: pixels are pixels.
 pub fn aware() { unsafe { let f = far("user32.dll", c"SetProcessDpiAwarenessContext"); if f != 0 { let f: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(f); f(-4); } } }
@@ -613,10 +617,15 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
     let at = (b as i16 as i32, (b >> 16) as i16 as i32);
     if t.leaving {
         // the memory of this process is gone already; only what is static may be used
-        match m { one::WELL => return one::version() as isize, /* the next one may have another shape: what lies behind this one is seen again */ GONE => { ShowWindow(w, 0); TerminateProcess(GetCurrentProcess(), 0); } 0x0f => { let mut p: Paint = std::mem::zeroed(); BeginPaint(w, &mut p); EndPaint(w, &p); return 0; } 0x14 => return 1, /* closed before the next app is there: it goes, too */ 0x10 => { TerminateProcess(t.next, 0); TerminateProcess(GetCurrentProcess(), 0); } _ => {} }
+        match m { one::WELL => return one::version() as isize, /* the next one may have another shape: what lies behind this one is seen again */ GONE => { tray_gone(); ShowWindow(w, 0); TerminateProcess(GetCurrentProcess(), 0); } 0x0f => { let mut p: Paint = std::mem::zeroed(); BeginPaint(w, &mut p); EndPaint(w, &p); return 0; } 0x14 => return 1, /* closed before the next app is there: it goes, too */ 0x10 => { TerminateProcess(t.next, 0); TerminateProcess(GetCurrentProcess(), 0); } _ => {} }
         return DefWindowProcW(w, m, a, b);
     }
     match m {
+        TRAY => {
+            // NIN_BALLOONUSERCLICK, or a plain click on the icon: the device comes to the front
+            if matches!(b as u32, 0x405 | 0x201 | 0x202 | 0x203) { if IsIconic(w) != 0 { ShowWindow(w, 9); } SetForegroundWindow(w); }
+            return 0;
+        }
         one::WELL => return one::version() as isize,
         // from another process of this program
         0x4a => {
@@ -901,6 +910,55 @@ pub fn asks() -> Vec<Ask> {
 /// The app has drawn itself.
 pub fn drawn() { s().drawn = true; }
 pub fn title(x: &str) { unsafe { SetWindowTextW(s().wnd, wide(x).as_ptr()); } }
+
+// ---- app notifications on the Windows desktop (Tahap 2): a tray balloon, which needs no registered app identity ----
+#[repr(C)]
+struct NotifyIcon {
+    size: u32, wnd: H, id: u32, flags: u32, callback: u32, icon: H,
+    tip: [u16; 128], state: u32, state_mask: u32, info: [u16; 256],
+    timeout: u32, info_title: [u16; 64], info_flags: u32, guid: [u8; 16], balloon_icon: H,
+}
+fn put_text(dst: &mut [u16], text: &str) {
+    let mut n = 0;
+    for c in text.encode_utf16() { if n + 1 >= dst.len() { break; } dst[n] = c; n += 1; }
+    dst[n] = 0;
+}
+unsafe fn notify_icon(how: u32, d: &mut NotifyIcon) -> bool {
+    let f = far("shell32.dll", c"Shell_NotifyIconW");
+    if f == 0 { return false; }
+    let f: unsafe extern "system" fn(u32, *mut NotifyIcon) -> i32 = std::mem::transmute(f);
+    f(how, d) != 0
+}
+fn tray_gone() {
+    let t = s();
+    if !t.tray { return; }
+    t.tray = false;
+    let mut d: NotifyIcon = unsafe { std::mem::zeroed() };
+    d.size = std::mem::size_of::<NotifyIcon>() as u32;
+    d.wnd = t.wnd;
+    d.id = 1;
+    unsafe { notify_icon(2, &mut d); } // NIM_DELETE
+}
+/// One notification of the live app, as a balloon by the clock. Clicking it brings the window to the front (TRAY above).
+pub fn note(label: &str, title: &str, text: &str) {
+    let t = s();
+    if t.wnd == 0 { return; }
+    let mut d: NotifyIcon = unsafe { std::mem::zeroed() };
+    d.size = std::mem::size_of::<NotifyIcon>() as u32;
+    d.wnd = t.wnd;
+    d.id = 1;
+    // NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO | NIF_SHOWTIP
+    d.flags = 0x1 | 0x2 | 0x4 | 0x10 | 0x80;
+    d.callback = TRAY;
+    d.icon = unsafe { LoadIconW(GetModuleHandleW(std::ptr::null()), 1) };
+    put_text(&mut d.tip, "Tinydroid");
+    let head = if title.is_empty() || title == label { label.to_string() } else { format!("{label} — {title}") };
+    put_text(&mut d.info_title, &head);
+    put_text(&mut d.info, if text.is_empty() { title } else { text });
+    d.info_flags = 0x1; // NIIF_INFO
+    let how = if t.tray { 1 } else { 0 }; // NIM_MODIFY, else NIM_ADD
+    if unsafe { notify_icon(how, &mut d) } { t.tray = true; }
+}
 pub fn yes(q: &str) -> bool { super::resting(|| unsafe { MessageBoxW(s().wnd, wide(q).as_ptr(), wide("Tinydroid").as_ptr(), 0x24) == 6 }) }
 /// `q`: paragraphs. Without the heap, because it may be the heap that is broken
 pub unsafe fn ask(q: &[&str], how: u32) -> i32 {
@@ -915,7 +973,7 @@ pub fn say(q: &[&str]) { unsafe { ask(q, 0x30); } }
 /// The last message. Its window belongs to nobody, because the one of the device does not answer any more.
 pub fn farewell() { unsafe { ask(&[tr!("Tinydroid stopped because of an error."), crate::details()], 0x5_0030); } }
 /// The end. Libraries are not asked: some of them wait for threads that are gone already.
-pub fn quit() -> ! { super::sound::stop(); end(0) }
+pub fn quit() -> ! { tray_gone(); super::sound::stop(); end(0) }
 /// The same for a run without a window. At the end of a process Windows stops its threads first, and whoever waits for one of them afterwards fails.
 pub fn end(code: u32) -> ! { use std::io::Write; let _ = std::io::stdout().flush(); unsafe { TerminateProcess(GetCurrentProcess(), code); } std::process::exit(code as i32) }
 pub fn shown() -> bool { s().shown }

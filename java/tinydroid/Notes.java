@@ -84,6 +84,23 @@ public abstract class Notes extends INotificationManager.Stub {
     private static int find(int id, String tag) { for (int i = 0; i < shown.size(); i++) if (shown.get(i).getId() == id && Objects.equals(shown.get(i).getTag(), tag)) return i; return -1; }
     private static void changed() { Sys.host("notes " + shown.size()); new Handler(Boot.looper).post(Shade::changed); }
     static void gone(StatusBarNotification s) { synchronized (shown) { if (!shown.remove(s)) return; } changed(); }
+    /** Tahap 2: the same notification on the Windows desktop, as a tray balloon (host/src/win/window.rs). Only a new one, or one whose words changed: an app that keeps updating its notification must not keep popping up. Foreground-service and ongoing ones stay in the shade, and so do quiet channels. The words go base64, so any text survives the trip. */
+    private static String words(Notification n, String key) { CharSequence s = n.extras == null ? null : n.extras.getCharSequence(key); return s == null ? "" : s.toString().trim(); }
+    private static void desktop(String pkg, Notification old, Notification n, NotificationChannel c, int flags) {
+        if ((flags & Notification.FLAG_FOREGROUND_SERVICE) != 0 || (n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
+        if (c != null && c.getImportance() < NotificationManager.IMPORTANCE_DEFAULT) return;
+        String title = words(n, Notification.EXTRA_TITLE);
+        String text = words(n, Notification.EXTRA_TEXT);
+        if (text.isEmpty()) text = words(n, Notification.EXTRA_BIG_TEXT);
+        if (title.isEmpty() && text.isEmpty() && n.tickerText != null) text = n.tickerText.toString().trim();
+        if (title.isEmpty() && text.isEmpty()) return;
+        if (old != null && title.equals(words(old, Notification.EXTRA_TITLE)) && text.equals(words(old, Notification.EXTRA_TEXT))) return;
+        Apps.App a = Apps.find(pkg);
+        String label = a == null || a.label == null || a.label.isEmpty() ? pkg : a.label;
+        StringBuilder b = new StringBuilder("note");
+        for (String s : new String[] { pkg, label, title, text }) b.append(' ').append(android.util.Base64.encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP));
+        Sys.host(b.toString());
+    }
     /** From the runtime: somebody has pulled at the status bar */
     static void open(String s) { Shade.open(); }
     /** `flags`: what the notification is besides, one of a service in the foreground */
@@ -94,14 +111,16 @@ public abstract class Notes extends INotificationManager.Stub {
         if (c != null && c.getImportance() == NotificationManager.IMPORTANCE_NONE) return;
         n.flags = n.flags & ~Notification.FLAG_FOREGROUND_SERVICE | flags;
         StatusBarNotification s = new StatusBarNotification(pkg, op, id, tag, Pm.UID, android.os.Process.myPid(), n.clone(), new UserHandle(0), null, System.currentTimeMillis());
+        Notification old = null;
         synchronized (shown) {
             int i = find(id, tag);
             // an update of the one for a service still belongs to it
-            if (i >= 0) { n = s.getNotification(); n.flags |= shown.get(i).getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE; shown.set(i, s); }
+            if (i >= 0) { old = shown.get(i).getNotification(); n = s.getNotification(); n.flags |= old.flags & Notification.FLAG_FOREGROUND_SERVICE; shown.set(i, s); }
             else if (shown.size() >= MOST) { android.util.Log.e("NotificationService", "Package has already posted " + MOST + " notifications.  Not showing more.  package=" + pkg); return; }
             else shown.add(s);
         }
         changed();
+        desktop(pkg, old, s.getNotification(), c, flags);
         if (n.getTimeoutAfter() > 0) new Handler(Boot.looper).postDelayed(() -> gone(s), n.getTimeoutAfter());
     }
     /** `all`: also one that belongs to a service in the foreground, which the app itself cannot take away */
