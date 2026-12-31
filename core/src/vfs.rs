@@ -682,14 +682,14 @@ impl Trail {
 fn told(p: &str) -> bool { !["/system/", "/apex/", "/proc/", "/sys/", "/dev/"].iter().any(|x| p.starts_with(x)) }
 /// Open files that travel with a message through a local connection: which queue, how many bytes are before the message, how long it is
 pub struct Gift { of: std::rc::Weak<RefCell<VecDeque<u8>>>, ahead: usize, len: usize, fds: Vec<Fd> }
-pub struct Files { /* who opens something now, and what others than the app have open (realm.rs) */ pub realm: u16, own: Vec<(i32, u16)>, /* how often something has happened to them that others may have waited for */ pub news: u64, /* inputs that another process has to fetch (host/src/prog.rs) */ pub far: Vec<Far>, flocks: Vec<(u64, std::rc::Weak<RefCell<OpenFile>>, bool)>, ptys: Vec<std::rc::Weak<crate::pty::Pty>>, pub gifts: Vec<Gift>, /* connections of the machine that nobody has any more: `wake_io` ends them */ pub lost: Vec<i32>, /* what jobs of the shell have let go (adb/exec.rs) */ pub left: Rc<RefCell<Vec<Fd>>>, given: Option<Vec<Fd>>, pub options: Vec<(std::rc::Weak<RefCell<OpenFile>>, i32, i32, u64)>, /* the thread that opens next, if it can come back (`Fs::patience`) */ pub patient: Option<u32>, pub trail: Trail, pub fs: Box<dyn Fs>, pub fds: Vec<Option<Fd>>, pub synth: BTreeMap<String, Rc<Vec<u8>>>, pub lazy: BTreeMap<String, Lazy>, pub now: u64, /* something was written to one of ours: who waits for it has to look */ pub stirred: bool, /* what happens to files */ pub watch: Rc<Watch>, pipes: BTreeMap<u64, Pipe>, unix: BTreeMap<Vec<u8>, std::rc::Weak<Door>>, /* who listens to which port, and where to look for the next free one */ ports: BTreeMap<At, std::rc::Weak<Door>>, pub port: u16 }
+pub struct Files { /* who opens something now, and what others than the app have open (realm.rs) */ pub realm: u16, own: Vec<(i32, u16)>, /* how often something has happened to them that others may have waited for */ pub news: u64, /* inputs that another process has to fetch (host/src/prog.rs) */ pub far: Vec<Far>, flocks: Vec<(u64, std::rc::Weak<RefCell<OpenFile>>, bool)>, ptys: Vec<std::rc::Weak<crate::pty::Pty>>, pub gifts: Vec<Gift>, /* connections of the machine that nobody has any more: `wake_io` ends them */ pub lost: Vec<i32>, /* what jobs of the shell have let go (adb/exec.rs) */ pub left: Rc<RefCell<Vec<Fd>>>, given: Option<Vec<Fd>>, pub options: Vec<(std::rc::Weak<RefCell<OpenFile>>, i32, i32, u64)>, /* the thread that opens next, if it can come back (`Fs::patience`) */ pub patient: Option<u32>, pub trail: Trail, pub fs: Box<dyn Fs>, pub fds: Vec<Option<Fd>>, known: BTreeMap<i32, Stat>, pub synth: BTreeMap<String, Rc<Vec<u8>>>, pub lazy: BTreeMap<String, Lazy>, pub now: u64, /* something was written to one of ours: who waits for it has to look */ pub stirred: bool, /* what happens to files */ pub watch: Rc<Watch>, pipes: BTreeMap<u64, Pipe>, unix: BTreeMap<Vec<u8>, std::rc::Weak<Door>>, /* who listens to which port, and where to look for the next free one */ ports: BTreeMap<At, std::rc::Weak<Door>>, pub port: u16 }
 /// `want`: somebody has found it empty; `asked`: that is known where it comes from
 pub struct Far { pub kind: u8, pub q: Queue, pub want: std::cell::Cell<bool>, pub asked: bool }
 impl Default for Files { fn default() -> Files { Files::new(Box::new(MemFs::new())) } }
 impl Files {
     pub fn new(fs: Box<dyn Fs>) -> Files {
         let mk = |k| Some(Rc::new(RefCell::new(OpenFile { kind: k, pos: 0, flags: 2, path: String::new() })));
-        Files { news: 0, realm: 0, own: vec![], far: vec![], flocks: vec![], ptys: vec![], gifts: vec![], lost: vec![], left: Default::default(), given: None, options: vec![], patient: None, trail: Trail::default(), fs, fds: vec![mk(FKind::Null), mk(FKind::Log(4)), mk(FKind::Log(5))], synth: BTreeMap::new(), lazy: BTreeMap::new(), now: 0, stirred: false, watch: Default::default(), pipes: BTreeMap::new(), unix: BTreeMap::new(), ports: BTreeMap::new(), port: 0 }
+        Files { news: 0, realm: 0, own: vec![], far: vec![], flocks: vec![], ptys: vec![], gifts: vec![], lost: vec![], left: Default::default(), given: None, options: vec![], patient: None, trail: Trail::default(), fs, fds: vec![mk(FKind::Null), mk(FKind::Log(4)), mk(FKind::Log(5))], known: BTreeMap::new(), synth: BTreeMap::new(), lazy: BTreeMap::new(), now: 0, stirred: false, watch: Default::default(), pipes: BTreeMap::new(), unix: BTreeMap::new(), ports: BTreeMap::new(), port: 0 }
     }
     // ---- inotify ----
     pub fn ear(&mut self, flags: i32) -> i32 { let e = self.watch.ear(); self.add(OpenFile { kind: FKind::Ear(e), pos: 0, flags, path: String::new() }) }
@@ -855,6 +855,7 @@ impl Files {
         i as i32
     }
     pub fn set(&mut self, i: usize, f: Fd) {
+        self.known.remove(&(i as i32));
         self.fds[i] = Some(f);
         if self.realm != 0 { self.own.push((i as i32, self.realm)); }
     }
@@ -873,7 +874,9 @@ impl Files {
         let n = self.fs.fstat(h)?.size;
         if end as u64 <= n { return Ok(()); }
         if end as u64 - n > self.fs.space().0 { return Err(28); }
-        self.fs.truncate(h, end as u64)
+        let r = self.fs.truncate(h, end as u64);
+        if r.is_ok() { if let Some(s) = self.known.get_mut(&fd) { s.size = s.size.max(end as u64); } }
+        r
     }
     pub fn get(&self, fd: i32) -> Result<Fd, i32> { if fd < 0 { return Err(EBADF); } self.fds.get(fd as usize).and_then(|x| x.clone()).ok_or(EBADF) }
     /// A library that lies in its archive as it is, at the beginning of a page, is read from there, as on a phone. None: it has to be written out, or is already.
@@ -1019,10 +1022,15 @@ impl Files {
             }
         };
         if flags & 3 != 0 && told(path) { self.trail.add(format!("open {path} to write")); }
-        Ok(self.add(OpenFile { kind, pos: 0, flags, path: path.to_string() }))
+        let fd = self.add(OpenFile { kind, pos: 0, flags, path: path.to_string() });
+        // remember what it is now: fstat of an open file must answer even
+        // after its name is renamed or deleted away (Linux semantics)
+        let _ = self.fstat(fd);
+        Ok(fd)
     }
     pub fn close(&mut self, fd: i32) -> Result<(), i32> {
         let f = self.get(fd)?;
+        self.known.remove(&fd);
         self.fds[fd as usize] = None;
         if !self.own.is_empty() { self.own.retain(|x| x.0 != fd); }
         if !self.flocks.is_empty() || !matches!(f.borrow().kind, FKind::File(_) | FKind::Dir | FKind::Bytes(_)) { self.stirred = true; }
@@ -1166,6 +1174,8 @@ impl Files {
             _ => return Err(EBADF),
         };
         if at.is_none() { f.pos = pos + n as u64; }
+        let end = pos + n as u64;
+        if let Some(s) = self.known.get_mut(&fd) { s.size = s.size.max(end); }
         Ok(n)
     }
     /// flock(2): a lock belongs to the open file, whoever has it, and ends with it. 1: shared, 2: for one, 8: no more. Err(EAGAIN): somebody else has it
@@ -1203,10 +1213,28 @@ impl Files {
     }
     pub fn fstat(&mut self, fd: i32) -> Result<Stat, i32> {
         let f = self.get(fd)?;
+        let (path, pos, is_dir) = { let f = f.borrow(); (f.path.clone(), f.pos, matches!(f.kind, FKind::Dir)) };
+        let r = self.fstat_(fd, &f);
+        match r {
+            Ok(s) => { self.known.insert(fd, s); Ok(s) }
+            // an open file exists by definition: renamed or deleted away, it
+            // still stats on Linux (nlink 0), never ENOENT. WhatsApp stats
+            // its .Shared copy after moving it and dies on ENOENT otherwise.
+            Err(_) if matches!(f.borrow().kind, FKind::File(_) | FKind::Dir) => {
+                let mut s = self.known.get(&fd).copied().unwrap_or(Stat { mode: if is_dir { S_DIR | 0o771 } else { S_REG | 0o600 }, size: pos, mtime: 0, ino: path.bytes().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3)) | 1, nlink: 0 });
+                s.nlink = 0;
+                self.trail.add(format!("fstat fd {fd} {path}: name gone, remembered size {}", s.size));
+                Ok(s)
+            }
+            Err(x) => Err(x),
+        }
+    }
+    fn fstat_(&mut self, fd: i32, f: &Fd) -> Result<Stat, i32> {
+        let _ = fd;
         let f = f.borrow();
         Ok(match &f.kind {
-            // an open file exists by definition: if the handle will not say
-            // so (a stale last-error on Windows reads as ENOENT), its path will
+            // if the handle will not say so (a stale last-error on Windows
+            // reads as ENOENT), its path will
             FKind::File(h) => match self.fs.fstat(*h) { Ok(s) => s, Err(_) if !f.path.is_empty() => self.fs.stat(&f.path, true)?, Err(x) => return Err(x) },
             FKind::Dir => self.fs.stat(&f.path, true)?,
             FKind::Bytes(b) => Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 },
@@ -1313,6 +1341,20 @@ mod tests {
         l.sort();
         assert_eq!(l, ["odd.so", "x.so"]);
         assert!(f.list("/nothing").is_err());
+    }
+    /// An open file whose name is deleted away still stats (never ENOENT):
+    /// WhatsApp stats its .Shared copy after moving it.
+    #[test]
+    fn fstat_of_unlinked_open_file() {
+        let mut f = Files::default();
+        let h = f.open("/x.png", O_CREAT | 2, 0o600).unwrap();
+        f.write(h, &[7u8; 5000], None).unwrap();
+        f.fs.remove("/x.png", Some(false)).unwrap();
+        // the handle below may refuse now; the remembered stat must answer
+        let s = f.fstat(h).unwrap();
+        assert_eq!(s.size, 5000);
+        assert_eq!(s.mode & 0o170000, S_REG);
+        f.close(h).unwrap();
     }
     use super::*;
     /// How many files are open below

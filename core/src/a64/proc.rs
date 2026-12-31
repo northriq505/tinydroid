@@ -1297,12 +1297,12 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         56 => { let p = path_at(vm, fd, a[1]); let r = soon!(open_path(vm, &p, a[2] as i32, a[3] as u32)); if vm.trace & T_SVC != 0 { vm.log(3, "open", &format!("{p} = {r:?}")); } rr!(r) }
         57 => { let r = close(vm, fd); rr!(r.map(|_| 0)) }
         62 => e(vm.ext.files.seek(fd, a[1] as i64, a[2] as i32)),
-        80 => match vm.ext.files.fstat(fd) { Ok(s) => { if vm.trace & T_SVC != 0 { vm.log(3, "stat", &format!("{s:?}")); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd}: error {x}")); -(x as i64) } },
+        80 => match vm.ext.files.fstat(fd) { Ok(s) => { if vm.trace & T_SVC != 0 { vm.log(3, "stat", &format!("{s:?}")); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
         // statx(dirfd, path, flags, mask, buf): AT_EMPTY_PATH stats the open file itself
         291 => {
             let empty = a[1] == 0 || unsafe { *(a[1] as usize as *const u8) } == 0;
             let r = if empty && a[2] & 0x1000 != 0 && fd >= 0 { vm.ext.files.fstat(fd) } else { let p = path_at(vm, fd, a[1]); stat_path(vm, &p, a[2] & 0x100 == 0) };
-            match r { Ok(s) => { statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd}: error {x}")); -(x as i64) } }
+            match r { Ok(s) => { statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } }
         }
         // (AT_EMPTY_PATH: what is open itself, which may have no name any more)
         79 if a[3] & 0x1000 != 0 && a[1] != 0 && unsafe { *(a[1] as usize as *const u8) } == 0 && fd >= 0 => return syscall(vm, c, 80, [a[0], a[2], 0, 0, 0, 0]),
