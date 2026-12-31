@@ -355,6 +355,15 @@ pub trait Host {
     /// i16. False: capture is not there (it failed, or it went away), so no
     /// indicator may claim it is on.
     fn mic_pcm(&mut self, _out: &mut Vec<i16>) -> bool { false }
+    /// Is there a camera on this computer? (Tahap 4b: the Windows webcam,
+    /// lent to the photo intent and to Camera2 while somebody looks.)
+    fn has_cam(&self) -> bool { false }
+    /// Open or close the camera. It is opened only while somebody looks.
+    fn cam(&mut self, _on: bool) {}
+    /// The newest frame as I420, if newer than `since`, into `out`:
+    /// (alive, (width, height, frame number)). Alive is false when there
+    /// is no camera to be had, so no indicator may claim it is on.
+    fn cam_frame(&mut self, _out: &mut Vec<u8>, _since: u64) -> (bool, Option<(i32, i32, u64)>) { (false, None) }
     /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
     fn web(&mut self, _cmd: &str) -> bool { false }
     /// The next thing it has said: the number of a page, and a message of the DevTools protocol.
