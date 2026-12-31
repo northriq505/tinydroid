@@ -329,9 +329,9 @@ pub fn register(n: &mut Nats) {
     n.n("readv", |vm, a| vectors(vm, a, false));
     n.n("writev", |vm, a| vectors(vm, a, true));
     n.n("lseek", |vm, a| Ok(sys!(vm, "lseek", vm.ext.files.seek(fd_int(vm, a.r(1)), a.j(2), a.i(4)))));
-    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); Ok(stat_obj(vm, s) as u64) });
-    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); Ok(stat_obj(vm, s) as u64) });
-    n.n("fstat", |vm, a| { let s = sys!(vm, "fstat", vm.ext.files.fstat(fd_int(vm, a.r(1)))); Ok(stat_obj(vm, s) as u64) });
+    n.n("stat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "stat", crate::a64::proc::stat_path(vm, &p, true)); vm.ext.files.trail.add(format!("Os.stat {p}: dev {:#x}", s.dev)); Ok(stat_obj(vm, s) as u64) });
+    n.n("lstat", |vm, a| { let p = path(vm, a.r(1))?; let s = sys!(vm, "lstat", crate::a64::proc::stat_path(vm, &p, false)); vm.ext.files.trail.add(format!("Os.lstat {p}: dev {:#x}", s.dev)); Ok(stat_obj(vm, s) as u64) });
+    n.n("fstat", |vm, a| { let fd = fd_int(vm, a.r(1)); let s = sys!(vm, "fstat", vm.ext.files.fstat(fd)); vm.ext.files.trail.add(format!("Os.fstat fd {fd} {}: dev {:#x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()), s.dev)); Ok(stat_obj(vm, s) as u64) });
     n.n("access", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "access", crate::a64::proc::may(vm, &p, a.i(2))); Ok(1) });
     n.n("chmod", |vm, a| { let p = path(vm, a.r(1))?; sys!(vm, "chmod", crate::a64::proc::chmod(vm, &p, a.u(2))); Ok(0) });
     n.n("fchmod", |vm, a| { let fd = fd_int(vm, a.r(1)); sys!(vm, "fchmod", crate::a64::proc::fchmod(vm, fd, a.u(2))); Ok(0) });

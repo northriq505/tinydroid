@@ -1123,7 +1123,7 @@ fn proc_file(vm: &mut Vm, p: &str) -> Option<Vec<u8>> {
         "/proc/net/tcp" | "/proc/net/tcp6" | "/proc/net/unix" | "/proc/net/arp" | "/proc/net/route" => b"\n".to_vec(),
         // where storage is: file pickers look for more of it here
         "/proc/mounts" | "/proc/self/mounts" => MOUNTS.iter().map(|(d, p, t, o)| format!("{d} {p} {t} {o} 0 0\n")).collect::<String>().into_bytes(),
-        "/proc/self/mountinfo" => MOUNTS.iter().enumerate().map(|(i, (d, p, t, o))| format!("{} {} 0:{} / {p} {} - {t} {d} {}\n", 20 + i, if i == 0 { 1 } else { 20 }, 10 + i, o, &o[..2])).collect::<String>().into_bytes(),
+        "/proc/self/mountinfo" => MOUNTS.iter().enumerate().map(|(i, (d, p, t, o))| { let dev = dev_of(p); format!("{} {} {}:{} / {p} {} - {t} {d} {}\n", 20 + i, if i == 0 { 1 } else { 20 }, dev >> 8, dev & 0xff, o, &o[..2]) }).collect::<String>().into_bytes(),
         "/proc/filesystems" => b"nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\n\text4\n\tf2fs\nnodev\tfuse\n\tvfat\n".to_vec(),
         "/proc/self/cgroup" => b"3:cpuset:/top-app\n2:cpu:/top-app\n1:cpuacct:/uid_10085/pid_4321\n0::/\n".to_vec(),
         "/proc/sys/vm/overcommit_memory" => b"1\n".to_vec(),
@@ -1303,16 +1303,16 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
         56 => { let p = path_at(vm, fd, a[1]); let r = soon!(open_path(vm, &p, a[2] as i32, a[3] as u32)); if vm.trace & T_SVC != 0 { vm.log(3, "open", &format!("{p} = {r:?}")); } rr!(r) }
         57 => { let r = close(vm, fd); rr!(r.map(|_| 0)) }
         62 => e(vm.ext.files.seek(fd, a[1] as i64, a[2] as i32)),
-        80 => match vm.ext.files.fstat(fd) { Ok(s) => { if vm.trace & T_SVC != 0 { vm.log(3, "stat", &format!("{s:?}")); } stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
+        80 => match vm.ext.files.fstat(fd) { Ok(s) => { vm.ext.files.trail.add(format!("svc80 fstat fd {fd} {}: dev {:#x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()), s.dev)); stat_out(a[1], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("fstat fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } },
         // statx(dirfd, path, flags, mask, buf): AT_EMPTY_PATH stats the open file itself
         291 => {
             let empty = a[1] == 0 || unsafe { *(a[1] as usize as *const u8) } == 0;
             let r = if empty && a[2] & 0x1000 != 0 && fd >= 0 { vm.ext.files.fstat(fd) } else { let p = path_at(vm, fd, a[1]); stat_path(vm, &p, a[2] & 0x100 == 0) };
-            match r { Ok(s) => { statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } }
+            match r { Ok(s) => { vm.ext.files.trail.add(format!("svc291 statx fd {fd}: dev {:#x}", s.dev)); statx_out(a[4], &s, uid); 0 } Err(x) => { vm.ext.files.trail.add(format!("statx fd {fd} {}: error {x}", vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()))); -(x as i64) } }
         }
         // (AT_EMPTY_PATH: what is open itself, which may have no name any more)
         79 if a[3] & 0x1000 != 0 && a[1] != 0 && unsafe { *(a[1] as usize as *const u8) } == 0 && fd >= 0 => return syscall(vm, c, 80, [a[0], a[2], 0, 0, 0, 0]),
-        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
+        79 => { let p = path_at(vm, fd, a[1]); match stat_path(vm, &p, a[3] & 0x100 == 0) { Ok(s) => { vm.ext.files.trail.add(format!("svc79 newfstatat {p}: dev {:#x}", s.dev)); stat_out(a[2], &s, uid); 0 } Err(x) => -(x as i64) } }
         48 => { let p = path_at(vm, fd, a[1]); e(may(vm, &p, a[2] as i32).map(|_| 0)) }
         // only files and pipes: devices are for root
         33 => { let p = path_at(vm, fd, a[1]); match a[2] as u32 & 0o170000 { 0o010000 => e(soon!(vm.ext.files.mkfifo(&p, a[2] as u32 & 0o777)).map(|_| 0)), 0 | S_REG => match soon!(open_path(vm, &p, 0o301, a[2] as u32 & 0o777)) { Ok(f) => { let _ = close(vm, f); 0 } Err(x) => -(x as i64) }, _ => -1 } }
@@ -1364,7 +1364,14 @@ fn syscall(vm: &mut Vm, c: &mut Ctx, nr: u64, mut a: [u64; 6]) -> NRes {
             f.borrow_mut().pos = k as u64;
             o as i64
         }
-        43 | 44 => { let b = sl(a[1], 120); b.fill(0); let (fr, to) = vm.ext.files.fs.space(); w64(a[1], 0xef53); w64(a[1] + 8, 4096); w64(a[1] + 16, to / 4096); w64(a[1] + 24, fr / 4096); w64(a[1] + 32, fr / 4096); w64(a[1] + 40, 1 << 20); w64(a[1] + 48, 1 << 19); w64(a[1] + 64, 255); w64(a[1] + 72, 4096); 0 }
+        43 | 44 => {
+            // f_type must name the filesystem asked about: apps (WhatsApp) tell
+            // procfs from storage by it, as they do by st_dev
+            let (what, dev) = if nr == 43 { let p = path_at(vm, -100, a[0]); let d = dev_of(&p); (p, d) } else { let p = vm.ext.files.get(fd).map_or_default(|f| f.borrow().path.clone()); let d = vm.ext.files.fstat(fd).map_or_else(|_| dev_of(&p), |s| s.dev); (format!("fd {fd} {p}"), d) };
+            let f_type: u64 = match dev { DEV_PROC => 0x9fa0, DEV_SYS => 0x6265_6572, DEV_DEV => 0x0102_1994, _ => 0xef53 };
+            vm.ext.files.trail.add(format!("{} {what}: f_type {f_type:#x} dev {dev:#x}", if nr == 43 { "statfs" } else { "fstatfs" }));
+            let b = sl(a[1], 120); b.fill(0); let (fr, to) = vm.ext.files.fs.space(); w64(a[1], f_type); w64(a[1] + 8, 4096); w64(a[1] + 16, to / 4096); w64(a[1] + 24, fr / 4096); w64(a[1] + 32, fr / 4096); w64(a[1] + 40, 1 << 20); w64(a[1] + 48, 1 << 19); w64(a[1] + 56, dev); w64(a[1] + 64, 255); w64(a[1] + 72, 4096); 0
+        }
         23 => { let f = vm.ext.files.get(fd); rr!(f.map(|f| vm.ext.files.add_fd(f))) }
         24 => { let f = match vm.ext.files.get(fd) { Ok(f) => f, Err(x) => ok!(-x) }; let n = a[1] as u32 as usize; if n >= 32768 { ok!(-9) } if a[1] as i32 == fd { ok!(-22) } put(vm, f, n); n as i64 }
         25 => { let f = match vm.ext.files.get(fd) { Ok(f) => f, Err(x) => ok!(-x) }; match a[1] { 0 | 1030 => if a[2] as u32 >= 1 << 15 { -22 } else { vm.ext.files.add_from(f, a[2] as u32 as usize) as i64 }, 1 => { let p = vm.proc(); (p.exe.is_empty() || p.ends.contains(&fd)) as i64 } 2 => 0, 3 => f.borrow().flags as i64, 4 => { let mut g = f.borrow_mut(); g.flags = g.flags & !0xc00 | a[2] as i32 & 0xc00; 0 } /* who is in the way of this lock? there is no other process */ 5 | 36 => { unsafe { *(a[2] as usize as *mut u16) = 2; } 0 } _ => 0 } }
