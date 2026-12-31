@@ -195,7 +195,7 @@ pub fn write_at(h: H, off: u64, b: &[u8]) -> Result<usize, i32> {
 const DIR: u32 = 0x10;
 fn stat_of(i: &Info) -> Stat {
     let dir = i.attr & DIR != 0;
-    Stat { mode: if dir { S_DIR | 0o771 } else { S_REG | if i.attr & 1 != 0 { 0o500 } else { 0o700 } }, size: if dir { 4096 } else { (i.hi as u64) << 32 | i.lo as u64 }, mtime: ms(i.written), ino: (i.ihi as u64) << 32 | i.ilo as u64, nlink: i.links.max(1) }
+    Stat { mode: if dir { S_DIR | 0o771 } else { S_REG | if i.attr & 1 != 0 { 0o500 } else { 0o700 } }, size: if dir { 4096 } else { (i.hi as u64) << 32 | i.lo as u64 }, mtime: ms(i.written), ino: (i.ihi as u64) << 32 | i.ilo as u64, nlink: i.links.max(1, dev: DEV_DATA) , dev: DEV_DATA}
 }
 /// Address space of a file for everybody who only reads it, page by page as it is read.
 pub fn map(p: &str) -> Result<&'static [u8], String> {

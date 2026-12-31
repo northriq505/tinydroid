@@ -1,12 +1,12 @@
 //! The programs of a small Linux: what toybox has on a phone, with the options that people and tools use.
 use super::sh::{like, num, Fds, Io, Sh};
 use super::*;
-use crate::vfs::{Stat, S_DIR};
+use crate::vfs::{Stat, DEV_DATA, S_DIR};
 use crate::zone::date;
 
 /// What a process says of itself to itself: here that is the app, and not whoever has the shell
 pub fn inner(cx: &Cx, p: &str) -> bool { if cx.app() { return false; } let p = crate::vfs::norm(p); p.strip_prefix("/proc/self/").or(p.strip_prefix("/proc/4321/")).is_some_and(|r| ["fd", "fdinfo", "task", "maps", "smaps", "mem", "environ", "exe", "cwd", "root", "auxv"].contains(&r.split('/').next().unwrap())) || p.starts_with("/dev/fd/") }
-pub fn stat(cx: &Cx, p: &str, follow: bool) -> Result<Stat, i32> { if inner(cx, p) { return Err(13); } if ROOTS.contains(&p) { let s = crate::a64::proc::stat_path(cx.vm(), p, follow); return s.or(Ok(Stat { mode: S_DIR | 0o755, size: 4096, mtime: 0, ino: 3, nlink: 2 })); } crate::a64::proc::stat_path(cx.vm(), p, follow) }
+pub fn stat(cx: &Cx, p: &str, follow: bool) -> Result<Stat, i32> { if inner(cx, p) { return Err(13); } if ROOTS.contains(&p) { let s = crate::a64::proc::stat_path(cx.vm(), p, follow); return s.or(Ok(Stat { mode: S_DIR | 0o755, size: 4096, mtime: 0, ino: 3, nlink: 2 , dev: DEV_DATA})); } crate::a64::proc::stat_path(cx.vm(), p, follow) }
 /// What lies at the top, wherever it comes from
 const ROOTS: [&str; 11] = ["/", "/apex", "/data", "/dev", "/mnt", "/proc", "/sdcard", "/storage", "/sys", "/system", "/vendor"];
 pub fn list(cx: &Cx, p: &str) -> Result<Vec<String>, i32> {

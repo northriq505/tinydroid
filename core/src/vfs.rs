@@ -36,7 +36,22 @@ const S_PIPE: u32 = 0o010000;
 const S_SOCK: u32 = 0o140000;
 
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Stat { pub mode: u32, pub size: u64, pub mtime: i64, pub ino: u64, pub nlink: u32 }
+/// Device numbers (st_dev) of the filesystems an app can tell apart.
+/// They must differ: WhatsApp refuses to send a media file whose st_dev
+/// equals /proc's, calling it a proc-filesystem share.
+pub const DEV_DATA: u64 = 0xfd01; // 253:1, the storage
+pub const DEV_PROC: u64 = 0x0003; // 0:3
+pub const DEV_SYS: u64 = 0x0015; // 0:21
+pub const DEV_DEV: u64 = 0x0005; // 0:5, tmpfs
+/// The st_dev of the filesystem a path lives on.
+pub fn dev_of(p: &str) -> u64 {
+    if p == "/proc" || p.starts_with("/proc/") { DEV_PROC }
+    else if p == "/sys" || p.starts_with("/sys/") { DEV_SYS }
+    else if p == "/dev" || p.starts_with("/dev/") { DEV_DEV }
+    else { DEV_DATA }
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stat { pub mode: u32, pub size: u64, pub mtime: i64, pub ino: u64, pub nlink: u32, pub dev: u64 }
 
 /// Somebody else has a file in his hands for a moment. Only who has said `patience` before gets this one: the thread comes back, and
 /// the others go on meanwhile.
@@ -227,7 +242,7 @@ impl Fs for Named {
         let (p, link) = self.go(p, follow, false, false)?;
         let p = &*p;
         if link { return self.links.stat(p).ok_or(ENOENT); }
-        if !self.below(p).is_empty() { return Ok(Stat { mode: S_DIR | 0o771, size: 4096, mtime: 0, ino: p.bytes().fold(1 << 49, |h: u64, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 49), nlink: 2 }); }
+        if !self.below(p).is_empty() { return Ok(Stat { mode: S_DIR | 0o771, size: 4096, mtime: 0, ino: p.bytes().fold(1 << 49, |h: u64, c| h.wrapping_mul(31).wrapping_add(c as u64) & 0xffff_ffff | 1 << 49), nlink: 2 , dev: DEV_DATA}); }
         let q = self.at(p); self.fs.stat(&q, follow)
     }
     fn list(&mut self, p: &str) -> Result<Vec<String>, i32> { let p = self.go(p, true, true, false)?.0; let p = &*p; let mut v = self.below(p); let q = self.at(p); match self.fs.list(&q) { Ok(l) => { v.retain(|x| !l.contains(x)); v.extend(l); if !self.links.none() { v.extend(self.links.list(p)); } Ok(v) } Err(e) if v.is_empty() => Err(e), Err(_) => Ok(v) } }
@@ -271,7 +286,7 @@ impl Fs for Named {
     fn close(&mut self, h: u32) { self.parts.retain(|p| p.0 != h); self.fs.close(h); self.watch.closed(h); }
     fn read(&mut self, h: u32, off: u64, b: &mut [u8]) -> Result<usize, i32> { let (off, most) = self.real(h, off); let n = b.len().min(most.min(usize::MAX as u64) as usize); let n = self.fs.read(h, off, &mut b[..n])?; if self.watch.on() { self.watch.read(h); } Ok(n) }
     fn write(&mut self, h: u32, off: u64, b: &[u8]) -> Result<usize, i32> { let n = self.fs.write(h, off, b)?; self.watch.wrote(h); Ok(n) }
-    fn fstat(&mut self, h: u32) -> Result<Stat, i32> { let s = self.fs.fstat(h)?; Ok(match self.parts.iter().find(|p| p.0 == h) { Some(p) => Stat { mode: S_REG | 0o755, size: p.2, mtime: 0, ino: p.3, nlink: 1 }, None => s }) }
+    fn fstat(&mut self, h: u32) -> Result<Stat, i32> { let s = self.fs.fstat(h)?; Ok(match self.parts.iter().find(|p| p.0 == h) { Some(p) => Stat { mode: S_REG | 0o755, size: p.2, mtime: 0, ino: p.3, nlink: 1 , dev: DEV_DATA}, None => s }) }
     fn truncate(&mut self, h: u32, len: u64) -> Result<(), i32> { self.fs.truncate(h, len)?; self.watch.wrote(h); Ok(()) }
     fn map(&mut self, h: u32, off: u64, len: usize, write: bool, shared: bool) -> Result<*mut u8, i32> { if write && shared { self.watch.mapped(h); } let off = self.real(h, off).0; self.fs.map(h, off, len, write, shared) }
     fn unmap(&mut self, p: *mut u8, len: usize) { self.fs.unmap(p, len) }
@@ -353,8 +368,8 @@ impl MemFs {
     }
     fn st(e: &Ent) -> Stat {
         match e {
-            Ent::Dir(i) => Stat { mode: S_DIR | 0o771, size: 4096, mtime: 0, ino: *i, nlink: 2 },
-            Ent::File(f) => { let f = f.borrow(); Stat { mode: S_REG | 0o660, size: f.len(), mtime: f.mtime, ino: f.ino, nlink: 1 } }
+            Ent::Dir(i) => Stat { mode: S_DIR | 0o771, size: 4096, mtime: 0, ino: *i, nlink: 2 , dev: DEV_DATA},
+            Ent::File(f) => { let f = f.borrow(); Stat { mode: S_REG | 0o660, size: f.len(), mtime: f.mtime, ino: f.ino, nlink: 1 , dev: DEV_DATA} }
         }
     }
     fn h(&self, h: u32) -> Result<Rc<RefCell<MNode>>, i32> { self.open.get(h as usize).and_then(|x| x.clone()).ok_or(EBADF) }
@@ -1195,18 +1210,19 @@ impl Files {
     /// The path of a file without links in it
     pub fn real(&self, p: &str) -> String { self.fs.way(p, true).ok().flatten().unwrap_or_else(|| norm(p)) }
     pub fn stat(&mut self, p: &str, follow: bool) -> Result<Stat, i32> {
-        if let Some(p) = self.behind(p) { return if follow { self.stat(&p, true) } else { Ok(Stat { mode: 0o120777, size: 64, mtime: 0, ino: 6, nlink: 1 }) }; }
+        if let Some(p) = self.behind(p) { return if follow { self.stat(&p, true) } else { Ok(Stat { mode: 0o120777, size: 64, mtime: 0, ino: 6, nlink: 1 , dev: DEV_DATA}) }; }
         let way = self.fs.way(p, follow)?;
         let p = way.as_deref().unwrap_or(p);
         if let Some(n) = p.strip_prefix("/dev/") {
             let there = matches!(n, "null" | "zero" | "random" | "urandom" | "ptmx" | "tty") || n.strip_prefix("pts/").is_some_and(|n| self.terminals().iter().any(|t| t == n));
-            return if there { Ok(Stat { mode: 0o020666, size: 0, mtime: 0, ino: 5, nlink: 1 }) } else { Err(ENOENT) };
+            return if there { Ok(Stat { mode: 0o020666, size: 0, mtime: 0, ino: 5, nlink: 1, dev: DEV_DEV }) } else { Err(ENOENT) };
         }
-        if let Some(b) = self.synth.get(p) { return Ok(Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 }); }
+        if let Some(b) = self.synth.get(p) { return Ok(Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 , dev: DEV_DATA}); }
         // (with detours in its name, too, as `open` finds it)
         let q = if self.lazy.is_empty() || !p.contains("/.") && !p.contains("//") { std::borrow::Cow::Borrowed(p) } else { norm(p).into() };
-        if let Some(l) = self.lazy.get(&*q) { return Ok(Stat { mode: S_REG | 0o755, size: l.size, mtime: 0, ino: l.data.as_ptr() as u64, nlink: 1 }); }
+        if let Some(l) = self.lazy.get(&*q) { return Ok(Stat { mode: S_REG | 0o755, size: l.size, mtime: 0, ino: l.data.as_ptr() as u64, nlink: 1 , dev: DEV_DATA}); }
         let mut s = self.fs.stat(p, follow)?;
+        s.dev = dev_of(p);
         let k = self.mark(p, &s);
         if k != 0 { s.mode = s.mode & 0o7777 | k; s.size = 0; }
         Ok(s)
@@ -1216,12 +1232,12 @@ impl Files {
         let (path, pos, is_dir) = { let f = f.borrow(); (f.path.clone(), f.pos, matches!(f.kind, FKind::Dir)) };
         let r = self.fstat_(fd, &f);
         match r {
-            Ok(s) => { self.known.insert(fd, s); Ok(s) }
+            Ok(mut s) => { if !path.is_empty() { s.dev = dev_of(&path); } self.known.insert(fd, s); Ok(s) }
             // an open file exists by definition: renamed or deleted away, it
             // still stats on Linux (nlink 0), never ENOENT. WhatsApp stats
             // its .Shared copy after moving it and dies on ENOENT otherwise.
             Err(_) if matches!(f.borrow().kind, FKind::File(_) | FKind::Dir) => {
-                let mut s = self.known.get(&fd).copied().unwrap_or(Stat { mode: if is_dir { S_DIR | 0o771 } else { S_REG | 0o600 }, size: pos, mtime: 0, ino: path.bytes().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3)) | 1, nlink: 0 });
+                let mut s = self.known.get(&fd).copied().unwrap_or(Stat { mode: if is_dir { S_DIR | 0o771 } else { S_REG | 0o600 }, size: pos, mtime: 0, ino: path.bytes().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3)) | 1, nlink: 0 , dev: DEV_DATA});
                 s.nlink = 0;
                 self.trail.add(format!("fstat fd {fd} {path}: name gone, remembered size {}", s.size));
                 Ok(s)
@@ -1237,12 +1253,12 @@ impl Files {
             // reads as ENOENT), its path will
             FKind::File(h) => match self.fs.fstat(*h) { Ok(s) => s, Err(_) if !f.path.is_empty() => self.fs.stat(&f.path, true)?, Err(x) => return Err(x) },
             FKind::Dir => self.fs.stat(&f.path, true)?,
-            FKind::Bytes(b) => Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 },
+            FKind::Bytes(b) => Stat { mode: S_REG | 0o444, size: b.len() as u64, mtime: 0, ino: Rc::as_ptr(b) as *const u8 as u64 >> 3, nlink: 1 , dev: DEV_DATA},
             // (both ends of a pipe have the same number)
-            FKind::Chan(r, w) => Stat { mode: if r.is_some() && w.is_some() { 0o140777 } else { 0o010600 }, size: 0, mtime: 0, ino: r.as_ref().or(w.as_ref()).map_or(9, |q| Rc::as_ptr(q) as *const u8 as u64 >> 3), nlink: 1 },
-            FKind::Made(m) => Stat { mode: S_REG | 0o600, size: m.size.get(), mtime: 0, ino: Rc::as_ptr(m) as *const u8 as u64 >> 3, nlink: 1 },
-            FKind::Net(_) => Stat { mode: 0o140777, size: 0, mtime: 0, ino: 9, nlink: 1 },
-            _ => Stat { mode: 0o020666, size: 0, mtime: 0, ino: 5, nlink: 1 },
+            FKind::Chan(r, w) => Stat { mode: if r.is_some() && w.is_some() { 0o140777 } else { 0o010600 }, size: 0, mtime: 0, ino: r.as_ref().or(w.as_ref()).map_or(9, |q| Rc::as_ptr(q) as *const u8 as u64 >> 3), nlink: 1 , dev: DEV_DATA},
+            FKind::Made(m) => Stat { mode: S_REG | 0o600, size: m.size.get(), mtime: 0, ino: Rc::as_ptr(m) as *const u8 as u64 >> 3, nlink: 1 , dev: DEV_DATA},
+            FKind::Net(_) => Stat { mode: 0o140777, size: 0, mtime: 0, ino: 9, nlink: 1 , dev: DEV_DATA},
+            _ => Stat { mode: 0o020666, size: 0, mtime: 0, ino: 5, nlink: 1 , dev: DEV_DATA},
         })
     }
     pub fn seek(&mut self, fd: i32, off: i64, wh: i32) -> Result<u64, i32> {
@@ -1344,6 +1360,14 @@ mod tests {
     }
     /// An open file whose name is deleted away still stats (never ENOENT):
     /// WhatsApp stats its .Shared copy after moving it.
+    /// /proc and the storage are different filesystems by st_dev:
+    /// WhatsApp refuses to send a file that stats like a proc file.
+    #[test]
+    fn dev_of_tells_proc_from_storage() {
+        assert_ne!(dev_of("/proc/self/fd/31"), dev_of("/storage/emulated/0/Pictures/Screenshots/x.png"));
+        assert_eq!(dev_of("/proc"), DEV_PROC);
+        assert_eq!(dev_of("/data/user/0/com.whatsapp/files/x"), DEV_DATA);
+    }
     #[test]
     fn fstat_of_unlinked_open_file() {
         let mut f = Files::default();
