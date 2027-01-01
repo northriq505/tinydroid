@@ -312,7 +312,7 @@ public abstract class Wm extends IWindowManager.Stub {
         if (w.drag != null && action != 0) { w.draw(action, x, y); return; }
         if (action == 0 && w.wheels) w.lift.run();
         if (action != 2) w.tell(-1);
-        if (action == 0) { w.lt = at; w.lx = x; w.ly = y; w.touch = w.hit((int) x, (int) y); if (android.os.SystemProperties.getBoolean("debug.touch", false)) for (Win i : w.sorted()) Log.i("tinydroid", (i == w.touch ? "touch -> " : "         ") + i.a.getTitle() + " " + i.frame + " type " + i.a.type + " flags " + Integer.toHexString(i.a.flags) + (i.shown() ? "" : " hidden")); }
+        if (action == 0) { w.lt = at; w.lx = x; w.ly = y; w.touch = w.hit((int) x, (int) y); for (Win i : w.sorted()) Log.i("tinydroid", (i == w.touch ? "touch -> " : "         ") + i.a.getTitle() + " " + i.frame + " type " + i.a.type + " flags " + Integer.toHexString(i.a.flags) + " alpha " + i.a.alpha + (i.shown() ? "" : " hidden") + (i == w.focus ? " focus" : "")); }
         Win t = w.touch;
         if (t == null) return;
         if (action == 2) { w.move(t, x, y, down, at); return; }
@@ -508,7 +508,7 @@ public abstract class Wm extends IWindowManager.Stub {
     private Win hit(int x, int y) {
         for (Win w : sorted()) {
             int f = w.a.flags;
-            if (!w.shown() || w.in == null) continue;
+            if (!w.shown() || w.in == null || w.a.alpha <= 0.01f) continue;
             boolean in = w.frame.contains(x, y);
             if ((f & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
             if (in || (f & (NF | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)) == 0) return w;
@@ -712,6 +712,8 @@ public abstract class Wm extends IWindowManager.Stub {
             try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { if (w.sc != null) t.remove(w.sc); wm.dim(t); t.apply(); }
             w.sc = null;
             if (wm.touch == w) wm.touch = null;
+            if (wm.fingerWin == w) { wm.digits.clear(); wm.fingerWin = null; }
+            if (wm.moved == w) { wm.moves = 0; wm.told = false; wm.moved = null; }
             if (wm.focus == w) wm.focus = null;
             if (wm.holder == w) wm.holder = null;
             wm.restack();
