@@ -1,6 +1,6 @@
 //! The camera (Tahap 4b): the computer's webcam through Media Foundation,
 //! on its own thread, latest frame only. Frames land as I420 (planar
-//! Y, U, V, at most 1280x720) in grabbed pages, double-buffered, so the
+//! Y, U, V, at most 960x540) in grabbed pages, double-buffered, so the
 //! core can take the newest without locks and the capture thread never
 //! touches the heap. It is open only while somebody looks; stop asks the
 //! thread to close it, which it does after the frame it is waiting for.
@@ -8,8 +8,8 @@
 use super::api::*;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
-const MAXW: usize = 1280;
-const MAXH: usize = 720;
+const MAXW: usize = 960;
+const MAXH: usize = 540;
 const FRAME: usize = MAXW * MAXH * 3 / 2;
 const HEAD_AT: usize = 4096;
 /// 0: nobody, 1: being opened, 2: there, 3: there is none (or Windows said
@@ -192,7 +192,7 @@ unsafe fn kind_of(t: Com) -> Option<Kind> {
 }
 
 /// Ask the reader for NV12 (then YUY2, then RGB32) at the best size the
-/// camera itself offers up to 720p. Media Foundation puts a decoder in
+/// camera itself offers up to 540p. Media Foundation puts a decoder in
 /// between for MJPEG cameras, which is why NV12 is asked first.
 unsafe fn negotiate(m: &Mf, reader: Com) -> Option<Kind> {
     // the sizes it offers, whatever the format
@@ -215,7 +215,7 @@ unsafe fn negotiate(m: &Mf, reader: Com) -> Option<Kind> {
             set_guid(t, &MT_SUBTYPE, &fmt);
             if let Some((w, h)) = size {
                 set_u64(t, &MT_FRAME_SIZE, ((w as u64) << 32) | h as u64);
-                set_u64(t, &MT_FRAME_RATE, (30u64 << 32) | 1);
+                set_u64(t, &MT_FRAME_RATE, (24u64 << 32) | 1);
             }
             let f: unsafe extern "system" fn(Com, u32, usize, Com) -> i32 = std::mem::transmute(call(reader, 7));
             let hr = f(reader, 0xffff_fffc, 0, t);
@@ -235,7 +235,7 @@ unsafe fn negotiate(m: &Mf, reader: Com) -> Option<Kind> {
     None
 }
 
-/// One frame into I420 at `dst`, shrunk to fit 1280x720 and made even.
+/// One frame into I420 at `dst`, shrunk to fit 960x540 and made even.
 /// Nearest neighbour: a webcam frame at 30 a second on this processor
 /// wants simple, and the sizes usually already fit.
 unsafe fn convert(src: *const u8, len: usize, k: Kind, dst: *mut u8) -> Option<(usize, usize)> {

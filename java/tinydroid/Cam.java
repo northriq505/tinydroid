@@ -164,7 +164,7 @@ public final class Cam extends Activity {
 
     // ---- Camera2: one front camera, the webcam ----
 
-    private static final int[][] SIZES = { { 1280, 720 }, { 640, 480 }, { 320, 240 } };
+    private static final int[][] SIZES = { { 960, 540 }, { 854, 480 }, { 640, 480 }, { 320, 240 } };
     // Stream configurations speak HAL pixel formats, not the public
     // ImageFormat ones: JPEG is BLOB (0x21) here, and the framework turns
     // it back into ImageFormat.JPEG for apps. Sending 256 makes it throw
@@ -200,8 +200,8 @@ public final class Cam extends Activity {
         m.set(CameraCharacteristics.SCALER_AVAILABLE_PROCESSED_MIN_DURATIONS, toLongs(procMins));
         m.set(CameraCharacteristics.SCALER_CROPPING_TYPE, CameraCharacteristics.SCALER_CROPPING_TYPE_CENTER_ONLY);
         m.set(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, 1.0f);
-        m.set(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, new Rect(0, 0, 1280, 720));
-        m.set(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new Size(1280, 720));
+        m.set(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, new Rect(0, 0, 960, 540));
+        m.set(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new Size(960, 540));
         m.set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, new SizeF(4.8f, 2.7f));
         m.set(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE, CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME);
         m.set(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE, new Range<>(100, 800));
