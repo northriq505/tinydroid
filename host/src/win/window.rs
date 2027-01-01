@@ -709,6 +709,7 @@ fn release_mapped() {
 }
 /// What the app's profile chose for key mapping (profile.rs).
 pub fn mapping(on: bool, joy_right: bool, look: f32, points: Vec<(usize, f32, f32)>) {
+    release_mapped();
     let t = s();
     t.map_on = on; t.joy_right = joy_right; t.look_sens = look; t.points = points;
     if on { eprintln!("key mapping on for this app (F9 turns it off)"); }
@@ -772,6 +773,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if i >= 0 { t.press = i; return 0; }
             t.down = true;
             let p = point(at.0, at.1);
+            eprintln!("mouse down at {},{} -> guest {:.0},{:.0} of {}x{} in {:?} map {}", at.0, at.1, p.0, p.1, t.dev.0, t.dev.1, (t.at.l, t.at.t, t.at.r, t.at.b), t.map_on);
             t.input.push(In::Touch(0, p.0, p.1, 0));
             return 0;
         }
