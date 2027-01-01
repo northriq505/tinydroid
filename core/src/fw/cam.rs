@@ -10,6 +10,7 @@
 //! land in. Tags are ours (a hash of the key name): set and get both come
 //! through here, so they agree, and the type table below says how each key
 //! marshals, as libcamera_metadata would on a phone.
+use super::os::{wake_looper, Cb};
 use super::view::{queue_at, SurfRc};
 use crate::gfx::paint::{Bmp, Fmt};
 use crate::video::Frame;
@@ -37,6 +38,110 @@ pub struct Cam {
     frame: Vec<u8>, w: i32, h: i32, seq: u64, stamp: i64,
     consumers: Vec<Consumer>, next_id: u32,
     meta: HashMap<i64, Meta>, next_meta: i64,
+    legacy: Option<Legacy>,
+}
+
+/// The legacy Camera API (android.hardware.Camera), over the same webcam.
+/// WhatsApp's VoIP stack still enumerates and captures through it: it asks
+/// getNumberOfCameras, opens the camera, reads the flattened parameters,
+/// then wants preview frames in callback buffers (NV21) and on a texture.
+/// Without this it finds "0 cameras" and never starts the preview, however
+/// good the Camera2 side is.
+struct Legacy {
+    /* the weak reference the framework posts events to, as a global */
+    peer: u32,
+    params: String,
+    w: i32, h: i32,
+    previewing: bool,
+    flag: i32,
+    consumer: u32,
+    /* callback buffers the app lent us, as globals, until filled */
+    buffers: Vec<u32>,
+}
+const OWNER_LEGACY: u32 = 3;
+const LEGACY_PARAMS: &str = "preview-size=854x480;preview-size-values=854x480,640x480,320x240;preview-format=yuv420sp;preview-format-values=yuv420sp,yuv420p,jpeg;preview-frame-rate=24;preview-frame-rate-values=24,15;preview-fps-range=15000,24000;preview-fps-range-values=(15000,24000),(24000,24000);picture-size=960x540;picture-size-values=960x540,640x480,320x240;picture-format=jpeg;picture-format-values=jpeg;jpeg-quality=90;jpeg-thumbnail-quality=90;jpeg-thumbnail-size=320x240;jpeg-thumbnail-size-values=320x240,0x0;focus-mode=auto;focus-mode-values=auto,fixed;flash-mode=off;flash-mode-values=off;white-balance=auto;white-balance-values=auto;scene-mode=auto;scene-mode-values=auto;effect=none;effect-values=none;antibanding=auto;antibanding-values=auto;exposure-compensation=0;exposure-compensation-step=1;min-exposure-compensation=0;max-exposure-compensation=0;zoom=0;max-zoom=0;zoom-ratios=100;smooth-zoom-supported=false;zoom-supported=false;video-stabilization-supported=false;auto-exposure-lock-supported=false;auto-white-balance-lock-supported=false;max-num-detected-faces-hw=0;max-num-detected-faces-sw=0;focal-length=4.0;horizontal-view-angle=60;vertical-view-angle=40;video-size=854x480;video-size-values=854x480,640x480,320x240;preferred-preview-size-for-video=854x480;max-num-focus-areas=0;max-num-metering-areas=0;focus-areas=(0,0,0,0,0);metering-areas=(0,0,0,0,0);rotation=0;gps-timestamp=0;video-frame-format=yuv420sp;recording-hint=false";
+fn legacy_merge(old: &str, new: &str) -> String {
+    let mut kv: Vec<(String, String)> = old.split(';').filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for e in new.split(';') {
+        if let Some((k, v)) = e.split_once('=') {
+            match kv.iter_mut().find(|x| x.0 == k) { Some(x) => x.1 = v.to_string(), None => kv.push((k.to_string(), v.to_string())) }
+        }
+    }
+    kv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";")
+}
+fn legacy_size(params: &str) -> (i32, i32) {
+    for e in params.split(';') {
+        if let Some(v) = e.strip_prefix("preview-size=") {
+            if let Some((w, h)) = v.split_once('x') {
+                if let (Ok(w), Ok(h)) = (w.parse(), h.parse()) { return (w, h); }
+            }
+        }
+    }
+    (854, 480)
+}
+/// The frame as NV21 (Y, then V and U interleaved), centre-cropped and
+/// scaled to the preview size the app asked for.
+fn nv21(f: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut [u8]) {
+    if dw == w && dh == h {
+        out[..dw * dh].copy_from_slice(&f[..dw * dh]);
+        let base = dw * dh;
+        for y in 0..dh / 2 {
+            for x in 0..dw / 2 {
+                out[base + y * dw + x * 2] = f[base * 5 / 4 + y * dw / 2 + x];
+                out[base + y * dw + x * 2 + 1] = f[base + y * dw / 2 + x];
+            }
+        }
+        return;
+    }
+    let (cw, ch) = crop(w, h, dw, dh);
+    let (ox, oy) = ((w - cw) / 2, (h - ch) / 2);
+    for y in 0..dh {
+        let sy = oy + y * ch / dh;
+        for x in 0..dw { out[y * dw + x] = f[sy * w + ox + x * cw / dw]; }
+    }
+    let base = dw * dh;
+    for y in 0..dh / 2 {
+        let sy = oy + (y * 2) * ch / dh;
+        for x in 0..dw / 2 {
+            let sx = ox + (x * 2) * cw / dw;
+            let (_, u, v) = sample(f, w, h, sx, sy);
+            out[base + y * dw + x * 2] = v as u8;
+            out[base + y * dw + x * 2 + 1] = u as u8;
+        }
+    }
+}
+/// One preview frame to the legacy callback, if it wants one: into a
+/// buffer the app lent, or a fresh array when it lends none.
+fn legacy_frame(vm: &mut Vm, frame: &[u8]) {
+    let (w, h) = (vm.ext.fw.cam.w, vm.ext.fw.cam.h);
+    if w == 0 { return; }
+    let Some(l) = &vm.ext.fw.cam.legacy else { return };
+    if !l.previewing || l.flag == 0 || l.peer == 0 { return; }
+    let (dw, dh, peer) = (l.w.max(2) as usize & !1, l.h.max(2) as usize & !1, l.peer);
+    let need = dw * dh * 3 / 2;
+    let buf_global = vm.ext.fw.cam.legacy.as_mut().and_then(|l| if l.buffers.is_empty() { None } else { Some(l.buffers.remove(0)) });
+    let buf = match buf_global {
+        Some(g) => { let r = vm.globals[g as usize]; if r == 0 || vm.heap.bytes(r).len() < need { vm.drop_global(g); return; } r }
+        None => vm.arr_bytes(&vec![0u8; need]),
+    };
+    nv21(frame, w as usize, h as usize, dw, dh, vm.heap.bytes(buf));
+    // CAMERA_MSG_PREVIEW_FRAME; the weak reference goes first, as the
+    // framework's postEventFromNative expects
+    let looper = vm.ext.fw.main_looper;
+    if looper == 0 { return; }
+    let weak = vm.globals[peer as usize];
+    let g2 = vm.global(weak);
+    vm.ext.fw.loopers[looper as usize].cbs.push_back(Cb::Call(g2, "Landroid/hardware/Camera;", "postEventFromNative(Ljava/lang/Object;IIILjava/lang/Object;)V", vec![0x010, 0, 0, buf]));
+    wake_looper(vm, looper);
+}
+fn legacy_close(vm: &mut Vm) {
+    if let Some(l) = vm.ext.fw.cam.legacy.take() {
+        if l.consumer != 0 { vm.ext.fw.cam.consumers.retain(|c| c.id != l.consumer); }
+        for g in l.buffers { vm.drop_global(g); }
+        if l.peer != 0 { vm.drop_global(l.peer); }
+        vm.ext.fw.cam.owners.remove(&OWNER_LEGACY);
+        follow(vm);
+    }
 }
 
 /// Open or close the host camera, and say so where somebody can see it:
@@ -128,10 +233,9 @@ fn jpeg(f: &[u8], w: usize, h: usize, quality: i32) -> Vec<u8> {
 
 /// Hand the newest frame to everybody who asked for one. A reader that is
 /// full drops this frame; a still capture waits for the next one instead.
-fn deliver(vm: &mut Vm) {
+fn deliver(vm: &mut Vm, frame: &[u8]) {
     let (w, h, stamp) = (vm.ext.fw.cam.w, vm.ext.fw.cam.h, vm.ext.fw.cam.stamp);
     if w == 0 { return; }
-    let frame = vm.ext.fw.cam.frame.clone();
     let mut done = vec![];
     let consumers: Vec<(u32, SurfRc, i32, i32, i32, bool)> = vm.ext.fw.cam.consumers.iter().map(|c| (c.id, c.surf.clone(), c.w, c.h, c.fmt, c.once)).collect();
     for (id, surf, cw, ch, fmt, once) in consumers {
@@ -140,6 +244,13 @@ fn deliver(vm: &mut Vm) {
         if full && !once { continue; }
         if full { continue; } // a still waits: the next frame is soon
         let (mut dw, mut dh) = if cw > 0 && ch > 0 { (cw as usize & !1, ch as usize & !1) } else { (w as usize, h as usize) };
+        // preview consumers are capped at 480p: on a small processor the
+        // conversion, not the webcam, is the lag; stills keep full size
+        if fmt != BLOB && (dw > 854 || dh > 480) {
+            let k = (854f32 / dw as f32).min(480f32 / dh as f32);
+            dw = ((dw as f32 * k) as usize).max(2) & !1;
+            dh = ((dh as f32 * k) as usize).max(2) & !1;
+        }
         // never bigger than the frame: the compositor stretches it the rest
         if dw > w as usize || dh > h as usize {
             let k = (w as f32 / dw as f32).min(h as f32 / dh as f32);
@@ -147,12 +258,12 @@ fn deliver(vm: &mut Vm) {
             dh = ((dh as f32 * k) as usize).max(2) & !1;
         }
         let bmp = match fmt {
-            YUV => yuv_bmp(&frame, w as usize, h as usize, dw.max(2), dh.max(2)),
+            YUV => yuv_bmp(frame, w as usize, h as usize, dw.max(2), dh.max(2)),
             BLOB => {
-                let j = jpeg(&frame, w as usize, h as usize, 90);
+                let j = jpeg(frame, w as usize, h as usize, 90);
                 Rc::new(Bmp::with(j.len() as i32, 1, Fmt::A8, j))
             }
-            _ => Rc::new(Bmp::with(dw as i32, dh as i32, Fmt::Rgba, rgba(&frame, w as usize, h as usize, dw.max(1), dh.max(1)))),
+            _ => Rc::new(Bmp::with(dw as i32, dh as i32, Fmt::Rgba, rgba(frame, w as usize, h as usize, dw.max(1), dh.max(1)))),
         };
         queue_at(vm, &surf, bmp, stamp);
         if once { done.push(id); }
@@ -174,7 +285,10 @@ pub fn tick(vm: &mut Vm) -> u64 {
             vm.ext.fw.cam.h = h;
             vm.ext.fw.cam.seq = seq;
             vm.ext.fw.cam.stamp = vm.host.now() as i64;
-            deliver(vm);
+            let frame = std::mem::take(&mut vm.ext.fw.cam.frame);
+            deliver(vm, &frame);
+            legacy_frame(vm, &frame);
+            vm.ext.fw.cam.frame = frame;
         }
         None => {
             vm.ext.fw.cam.frame = buf;
@@ -302,10 +416,120 @@ fn tag_of(name: &str) -> i32 {
 fn type_of(name: &str) -> i32 { KEYS.iter().find(|k| k.0 == name).map_or(1, |k| k.1) }
 fn name_of(tag: i32) -> Option<&'static str> { KEYS.iter().find(|k| tag_of(k.0) == tag).map(|k| k.0) }
 
+fn legacy_attach(vm: &mut Vm, h: i64) {
+    let old = vm.ext.fw.cam.legacy.as_ref().map_or(0, |l| l.consumer);
+    if old != 0 { vm.ext.fw.cam.consumers.retain(|c| c.id != old); }
+    let mut id = 0;
+    if h != 0 {
+        let surf = unsafe { &*(h as usize as *const SurfRc) }.clone();
+        vm.ext.fw.cam.next_id += 1;
+        id = vm.ext.fw.cam.next_id;
+        let (w, hh) = vm.ext.fw.cam.legacy.as_ref().map_or((854, 480), |l| (l.w, l.h));
+        vm.ext.fw.cam.consumers.push(Consumer { id, surf, w, h: hh, fmt: PRIVATE, once: false });
+    }
+    if let Some(l) = &mut vm.ext.fw.cam.legacy { l.consumer = id; }
+}
+
 pub fn register(n: &mut Nats) {
+    // android.hardware.Camera: the legacy API, one front camera
+    n.class("Landroid/hardware/Camera;");
+    n.n("getNumberOfCameras", |vm, _| Ok(vm.host.has_cam() as u64));
+    n.n("_getCameraInfo", |vm, a| {
+        if !vm.host.has_cam() || a.i(0) != 0 { return crate::natives::lang::err("Ljava/lang/RuntimeException;", "Fail to get camera info"); }
+        vm.set_field(a.r(1), "facing", 1); // CAMERA_FACING_FRONT
+        vm.set_field(a.r(1), "orientation", 0);
+        vm.set_field(a.r(1), "canDisableShutterSound", 1);
+        Ok(0)
+    });
+    n.n("native_setup", |vm, a| {
+        // (weakThis, cameraId, package, attribution) -> 0, or an error code
+        if !vm.host.has_cam() || a.i(2) != 0 { return Ok(1); }
+        legacy_close(vm);
+        let peer = vm.global(a.r(1));
+        vm.ext.fw.cam.legacy = Some(Legacy { peer, params: LEGACY_PARAMS.into(), w: 854, h: 480, previewing: false, flag: 0, consumer: 0, buffers: vec![] });
+        vm.ext.fw.cam.owners.insert(OWNER_LEGACY);
+        vm.ext.fw.cam.dead = false;
+        follow(vm);
+        vm.log(4, "cam", "legacy camera open");
+        Ok(0)
+    });
+    for name in ["native_release", "release", "native_finalize"] { n.n(name, |vm, _| { legacy_close(vm); Ok(0) }); }
+    for name in ["unlock", "lock", "native_reconnect", "reconnect", "startSmoothZoom", "stopSmoothZoom", "native_cancelAutoFocus", "cancelAutoFocus", "enableShutterSound", "native_enableShutterSound", "setDisplayOrientation", "native_setDisplayOrientation", "native_sendCommand"] {
+        n.n(name, |_, _| Ok(0));
+    }
+    for name in ["_startPreview", "startPreview"] {
+        n.n(name, |vm, _| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.previewing = true; } follow(vm); Ok(0) });
+    }
+    for name in ["_stopPreview", "stopPreview"] {
+        n.n(name, |vm, _| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.previewing = false; } Ok(0) });
+    }
+    n.n("setPreviewCallbackFlag", |vm, a| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.flag = a.i(1); } Ok(0) });
+    for name in ["addCallbackBuffer", "_addCallbackBuffer", "native_addCallbackBuffer"] {
+        n.n(name, |vm, a| {
+            if a.r(1) != 0 { let g = vm.global(a.r(1)); if let Some(l) = &mut vm.ext.fw.cam.legacy { if l.buffers.len() < 8 { l.buffers.push(g); return Ok(0); } } vm.drop_global(g); }
+            Ok(0)
+        });
+    }
+    for name in ["setPreviewSurface", "_setPreviewSurface", "setPreviewDisplay"] {
+        n.n(name, |vm, a| {
+            let h = if a.r(1) == 0 { 0 } else { vm.get_field(a.r(1), "mNativeObject") as i64 };
+            legacy_attach(vm, h);
+            Ok(0)
+        });
+    }
+    n.n("setPreviewTexture", |vm, a| {
+        let h = if a.r(1) == 0 { 0 } else { vm.get_field(a.r(1), "mSurfaceTexture") as i64 };
+        legacy_attach(vm, h);
+        Ok(0)
+    });
+    for name in ["native_setParameters", "_setParameters"] {
+        n.n(name, |vm, a| {
+            let s = vm.str_get(a.r(1));
+            if let Some(l) = &mut vm.ext.fw.cam.legacy { l.params = legacy_merge(&l.params, &s); let (w, h) = legacy_size(&l.params); l.w = w; l.h = h; vm.log(4, "cam", &format!("legacy preview {w}x{h}")); }
+            Ok(0)
+        });
+    }
+    for name in ["native_getParameters", "_getParameters"] {
+        n.n(name, |vm, _| { let s = vm.ext.fw.cam.legacy.as_ref().map_or_else(|| LEGACY_PARAMS.to_string(), |l| l.params.clone()); Ok(vm.str_new(&s) as u64) });
+    }
+    for name in ["native_autoFocus", "_autoFocus"] {
+        n.n(name, |vm, _| {
+            // CAMERA_MSG_FOCUS, success
+            if let Some(l) = &vm.ext.fw.cam.legacy {
+                let (peer, looper) = (l.peer, vm.ext.fw.main_looper);
+                if peer != 0 && looper != 0 {
+                    let weak = vm.globals[peer as usize];
+                    let g2 = vm.global(weak);
+                    vm.ext.fw.loopers[looper as usize].cbs.push_back(Cb::Call(g2, "Landroid/hardware/Camera;", "postEventFromNative(Ljava/lang/Object;IIILjava/lang/Object;)V", vec![0x004, 1, 0, 0]));
+                    wake_looper(vm, looper);
+                }
+            }
+            Ok(0)
+        });
+    }
+    for name in ["native_takePicture", "_takePicture"] {
+        n.n(name, |vm, _| {
+            // CAMERA_MSG_COMPRESSED_IMAGE with the newest frame as JPEG
+            let (w, h) = (vm.ext.fw.cam.w, vm.ext.fw.cam.h);
+            if w == 0 { return Ok(0); }
+            let j = jpeg(&vm.ext.fw.cam.frame.clone(), w as usize, h as usize, 90);
+            let buf = vm.arr_bytes(&j);
+            if let Some(l) = &vm.ext.fw.cam.legacy {
+                let (peer, looper) = (l.peer, vm.ext.fw.main_looper);
+                if peer != 0 && looper != 0 {
+                    let weak = vm.globals[peer as usize];
+                    let g2 = vm.global(weak);
+                    vm.ext.fw.loopers[looper as usize].cbs.push_back(Cb::Call(g2, "Landroid/hardware/Camera;", "postEventFromNative(Ljava/lang/Object;IIILjava/lang/Object;)V", vec![0x100, 0, 0, buf]));
+                    wake_looper(vm, looper);
+                }
+            }
+            Ok(0)
+        });
+    }
     // the door for java/tinydroid/Cam.java
     n.class("Ltinydroid/Cam;");
     n.n("has", |vm, _| Ok(vm.host.has_cam() as u64));
+    n.n("legacyParams", |vm, _| Ok(vm.str_new(LEGACY_PARAMS) as u64));
     n.n("state", |vm, _| Ok(state(vm) as i32 as u32 as u64));
     n.n("seq", |vm, _| Ok(vm.ext.fw.cam.seq));
     n.n("stamp", |vm, _| Ok(vm.ext.fw.cam.stamp as u64));
@@ -456,6 +680,19 @@ mod tests {
             assert_eq!(name_of(tag_of(name)), Some(*name), "{name}");
         }
         assert_ne!(tag_of("android.lens.facing"), tag_of("android.sensor.orientation"));
+    }
+    #[test]
+    fn legacy_params_and_nv21() {
+        assert_eq!(legacy_size(LEGACY_PARAMS), (854, 480));
+        let m = legacy_merge(LEGACY_PARAMS, "preview-size=640x480;preview-format=yuv420sp");
+        assert_eq!(legacy_size(&m), (640, 480));
+        assert!(m.contains("picture-size=960x540"));
+        let f = frame(64, 48);
+        let mut out = vec![0u8; 32 * 24 * 3 / 2];
+        nv21(&f, 64, 48, 32, 24, &mut out);
+        assert!(out[0] < out[31]);
+        assert_eq!(out[32 * 24], 128);
+        assert_eq!(out[32 * 24 + 1], 128);
     }
     #[test]
     fn stream_configurations_are_int32() {

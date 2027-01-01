@@ -43,6 +43,7 @@ public final class Cam extends Activity {
     static native int attach(Surface s, int w, int h, int fmt, boolean once);
     static native void detach(int id);
     static native byte[] jpeg(int quality);
+    static native String legacyParams();
 
     private static final int OWNER_PHOTO = 1, OWNER_DEVICE = 2;
     private SurfaceView view;
@@ -163,7 +164,7 @@ public final class Cam extends Activity {
 
     // ---- Camera2: one front camera, the webcam ----
 
-    private static final int[][] SIZES = { { 1280, 720 }, { 640, 480 }, { 320, 240 } };
+    private static final int[][] SIZES = { { 960, 540 }, { 854, 480 }, { 640, 480 }, { 320, 240 } };
     // Stream configurations speak HAL pixel formats, not the public
     // ImageFormat ones: JPEG is BLOB (0x21) here, and the framework turns
     // it back into ImageFormat.JPEG for apps. Sending 256 makes it throw
@@ -199,8 +200,8 @@ public final class Cam extends Activity {
         m.set(CameraCharacteristics.SCALER_AVAILABLE_PROCESSED_MIN_DURATIONS, toLongs(procMins));
         m.set(CameraCharacteristics.SCALER_CROPPING_TYPE, CameraCharacteristics.SCALER_CROPPING_TYPE_CENTER_ONLY);
         m.set(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, 1.0f);
-        m.set(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, new Rect(0, 0, 1280, 720));
-        m.set(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new Size(1280, 720));
+        m.set(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, new Rect(0, 0, 960, 540));
+        m.set(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new Size(960, 540));
         m.set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, new SizeF(4.8f, 2.7f));
         m.set(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE, CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME);
         m.set(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE, new Range<>(100, 800));
@@ -302,7 +303,7 @@ public final class Cam extends Activity {
         }
         public void removeListener(ICameraServiceListener l) { listeners.remove(l); }
         public int getNumberOfCameras(int type) { return has() ? 1 : 0; }
-        public boolean supportsCameraApi(String id, int version) { return has() && "0".equals(id) && version == ICameraService.API_VERSION_2; }
+        public boolean supportsCameraApi(String id, int version) { return has() && "0".equals(id); }
         public boolean isHiddenPhysicalCamera(String id) { return false; }
         public CameraMetadataNative getCameraCharacteristics(String id) {
             if (!has() || !"0".equals(id)) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No such camera");
@@ -316,7 +317,7 @@ public final class Cam extends Activity {
             i.info.orientation = 0;
             return i;
         }
-        public String getLegacyParameters(int id) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
+        public String getLegacyParameters(int id) { if (!has() || id != 0) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No such camera"); return legacyParams(); }
         public ICamera connect(ICameraClient c, int id, String pkg, int uid, int pid) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
         public ICamera connectLegacy(ICameraClient c, int id, int hal, String pkg, int uid) { throw new ServiceSpecificException(ICameraService.ERROR_DEPRECATED_HAL, "No legacy camera"); }
         public ICameraDeviceUser connectDevice(ICameraDeviceCallbacks cb, String id, String pkg, String attribution, int uid) {
