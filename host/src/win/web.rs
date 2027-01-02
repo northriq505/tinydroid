@@ -96,7 +96,7 @@ unsafe fn hold(p: P) -> P { com!(p, 1); p }
 fn quote(s: &str) -> String { let mut o = String::from("\""); for c in s.chars() { match c { '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), c if (c as u32) < 32 => o.push_str(&format!("\\u{:04x}", c as u32)), c => o.push(c) } } o.push('"'); o }
 
 /// Where the runtime is: the folder of its version. TINYDROID_WEBVIEW2 names another one, and an empty one there means none.
-fn find() -> Option<String> {
+pub fn find() -> Option<String> {
     if let Ok(d) = std::env::var("TINYDROID_WEBVIEW2") { return Some(d).filter(|d| !d.is_empty()); }
     let dll = |d: &str| { let p = lib(d); std::fs::metadata(&p).is_ok() };
     let id = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";

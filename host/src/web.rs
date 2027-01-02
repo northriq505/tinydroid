@@ -20,9 +20,17 @@ pub fn home(data: &str, lang: &str, proxy: Option<&str>) {
     let s = s();
     (s.data, s.lang, s.proxy) = (data.into(), lang.into(), proxy.map(|p| p.into()));
 }
-/// On Windows Edge (WebView2) can show pages, too: only for whoever asks for it with TINYDROID_BROWSER=edge.
+/// On Windows Edge (WebView2) can show pages, too: for whoever asks for it with TINYDROID_BROWSER=edge, and
+/// otherwise when there is no Chrome or Chromium of its own — before Brave or Vivaldi, which some sign-in pages
+/// refuse as an insecure browser. An explicit TINYDROID_BROWSER path is always honoured as given.
 #[cfg(windows)]
-fn edge() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *E.get_or_init(|| std::env::var("TINYDROID_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("edge"))) }
+fn edge() -> bool {
+    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *E.get_or_init(|| match std::env::var("TINYDROID_BROWSER") {
+        Ok(b) => b.eq_ignore_ascii_case("edge"),
+        Err(_) => crate::os::browser::chrome().is_none() && crate::os::web::find().is_some(),
+    })
+}
 
 /// What makes it small: no processes for graphics and none in reserve, one for all pages of a site, nothing that goes on in the background,
 /// hardly a cache on the disk. Nothing of what keeps pages in their place is switched off.

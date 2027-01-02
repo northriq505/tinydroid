@@ -97,7 +97,7 @@ public class WebTest extends Activity {
     static final String HTML = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>One</title><h1 id=j>Hello \u00e9</h1><a id=l href='/other'>other</a><a id=f href='app123://authorize?x=1'>app</a><script>document.cookie='sid=9; path=/';window.origin=location.origin</script>";
     void all() {
         // a view that nobody sees starts nothing, and still answers
-        test("quiet", () -> { ui(() -> { w.loadUrl("https://not.example/"); }); eq(js("1+1"), "null"); is(get(() -> w.getSettings().getUserAgentString()).contains("; wv) AppleWebKit/"), "agent"); CookieManager.getInstance().setCookie("https://shop.example/a/b", "x=1; path=/; secure"); eq(CookieManager.getInstance().getCookie("https://shop.example/c"), "x=1"); eq(CookieManager.getInstance().getCookie("http://shop.example/c"), null); });
+        test("quiet", () -> { ui(() -> { w.loadUrl("https://not.example/"); }); eq(js("1+1"), "null"); is(get(() -> w.getSettings().getUserAgentString()).contains(") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/") && !get(() -> w.getSettings().getUserAgentString()).contains("; wv)"), "agent"); CookieManager.getInstance().setCookie("https://shop.example/a/b", "x=1; path=/; secure"); eq(CookieManager.getInstance().getCookie("https://shop.example/c"), "x=1"); eq(CookieManager.getInstance().getCookie("http://shop.example/c"), null); });
         ui(() -> root.addView(w, -1, -1));
         test("base", () -> {
             ui(() -> w.loadDataWithBaseURL("https://signin.example/one/a.html", HTML, "text/html", "utf-8", null));

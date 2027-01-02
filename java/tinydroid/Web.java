@@ -16,8 +16,11 @@ public abstract class Web implements WebViewFactoryProvider {
     private static WebViewFactoryProvider me;
     /** Called by the runtime in place of WebViewFactory.getProvider. */
     static WebViewFactoryProvider get() { if (me == null) me = Sys.implement(Web.class); return me; }
-    /** The name of the browser: an Android WebView on a device called Tinydroid, with the version of the engine that is there */
-    static String agent() { String v = WebEngine.version(); return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + " Build/" + Build.ID + "; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/" + v + " Mobile Safari/537.36"; }
+    /** The name of the browser: Chrome on a device called Tinydroid, with the version of the engine that is there. No "; wv"
+     * and no "Version/4.0": those two tokens are how sites that refuse embedded sign-in pages recognise a WebView, and
+     * the engine here is the computer's own Chrome-family browser, presented as the Chrome it is. An app that sets its
+     * own user agent (microG appends its sign-in token to this one) still hears its own choice back. */
+    static String agent() { String v = WebEngine.version(); return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + " Build/" + Build.ID + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + v + " Mobile Safari/537.36"; }
     private Statics st; private WebIconDatabase ic; private WebStorage ws; private WebViewDatabase db; private GeolocationPermissions geo; private ServiceWorkerController sw; private TracingController tr;
     public Statics getStatics() { if (st == null) st = Sys.implement(St.class); return st; }
     public WebViewProvider createWebView(WebView v, WebView.PrivateAccess p) { WebPage w = Sys.implement(WebPage.class); w.v = v; w.p = p; w.s = Sys.implement(Set.class); w.s.page = w; w.s.files = Pm.get().app.applicationInfo.targetSdkVersion < 30; return w; }
