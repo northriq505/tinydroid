@@ -271,6 +271,57 @@ pub fn power() -> Option<(u8, bool, bool)> {
         Some((p[2], p[1] & 8 != 0, p[0] == 1))
     }
 }
+/// Quick Settings (Tahap 6): the Wi-Fi tile and the brightness slider drive
+/// this computer. Wi-Fi off disconnects the wireless interface (and tries
+/// to disable it, which Windows only allows elevated); on reconnects to
+/// the network it was on. Brightness goes through WMI, as the Windows
+/// slider itself does on a laptop panel. Both run on their own thread:
+/// netsh and PowerShell are slow, and the guest must not wait for them.
+pub fn qs_wifi(on: bool) {
+    use std::os::windows::process::CommandExt;
+    use std::sync::Mutex;
+    static WAS: Mutex<Option<(String, String)>> = Mutex::new(None); // interface, SSID
+    std::thread::spawn(move || {
+        let run = |args: &[&str]| std::process::Command::new("netsh").args(args).creation_flags(0x0800_0000).output();
+        if on {
+            let was = WAS.lock().unwrap().clone();
+            if let Some((iface, ssid)) = was {
+                let _ = run(&["interface", "set", "interface", &format!("name={iface}"), "admin=enabled"]);
+                let out = run(&["wlan", "connect", &format!("name={ssid}"), &format!("interface={iface}")]);
+                eprintln!("qs wifi on: reconnect {ssid} on {iface}: {:?}", out.map(|o| o.status.code()));
+            } else {
+                eprintln!("qs wifi on: no network was remembered, Windows auto-connect decides");
+            }
+        } else {
+            // remember where we are, so turning it back on returns there
+            if let Ok(out) = run(&["wlan", "show", "interfaces"]) {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let field = |k: &str| text.lines().find_map(|l| l.split_once(':').and_then(|(a, b)| (a.trim() == k).then(|| b.trim().to_string())));
+                if let (Some(iface), Some(ssid)) = (field("Name"), field("SSID")) {
+                    if !ssid.is_empty() { *WAS.lock().unwrap() = Some((iface, ssid)); }
+                }
+            }
+            let was = WAS.lock().unwrap().clone();
+            if let Some((iface, ssid)) = was {
+                let out = run(&["wlan", "disconnect", &format!("interface={iface}")]);
+                eprintln!("qs wifi off: disconnect {ssid} on {iface}: {:?}", out.map(|o| o.status.code()));
+                let _ = run(&["interface", "set", "interface", &format!("name={iface}"), "admin=disabled"]);
+            } else {
+                eprintln!("qs wifi off: no connected wireless interface found");
+            }
+        }
+    });
+}
+/// Brightness of the laptop panel, 0..255 as Android counts it.
+pub fn qs_bright(v: u32) {
+    use std::os::windows::process::CommandExt;
+    let pct = (v.min(255) * 100 / 255).max(1);
+    std::thread::spawn(move || {
+        let cmd = format!("(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{pct})");
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &cmd]).creation_flags(0x0800_0000).output();
+        eprintln!("qs bright {pct}%: {:?}", out.map(|o| o.status.code()));
+    });
+}
 /// What this computer is and how it is doing, for the log: how many pictures there are depends on that.
 pub fn computer() -> String {
     use std::fmt::Write;

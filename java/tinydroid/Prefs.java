@@ -50,6 +50,43 @@ public final class Prefs {
     public static int navSize() { try { return Math.max(28, Math.min(56, Integer.parseInt(get("navsize", "36")))); } catch (NumberFormatException e) { return 36; } }
     public static void navSize(int dp) { put("navsize", dp == 36 ? null : "" + Math.max(28, Math.min(56, dp))); Nav.refresh(); }
 
+    // ---- Quick Settings (Tahap 6): the tiles in the shade (tinydroid.Shade).
+    // Wi-Fi and brightness drive the computer itself through the host
+    // ("qs wifi 0", "qs bright 128"); Bluetooth, rotation lock and airplane
+    // mode are guest flags, written where Android keeps them so apps that
+    // ask hear the same answer the tile shows. Airplane mode also takes
+    // the guest network away (Misc.online), as on a phone.
+    public static boolean qsWifi() { return !get("qs-wifi", "1").equals("0"); }
+    public static void qsWifi(boolean on) {
+        put("qs-wifi", on ? null : "0");
+        Settings.get().put("global", "wifi_on", on ? "1" : "0");
+        Sys.host("qs wifi " + (on ? 1 : 0));
+    }
+    public static boolean qsBluetooth() { return get("qs-bluetooth", "0").equals("1"); }
+    public static void qsBluetooth(boolean on) {
+        put("qs-bluetooth", on ? "1" : null);
+        Settings.get().put("global", "bluetooth_on", on ? "1" : "0");
+    }
+    /** Auto-rotate: on means the device may turn; off is rotation lock. */
+    public static boolean qsRotate() { return get("qs-rotate", "0").equals("1"); }
+    public static void qsRotate(boolean on) {
+        put("qs-rotate", on ? "1" : null);
+        Settings.get().put("system", "accelerometer_rotation", on ? "1" : "0");
+    }
+    public static boolean qsAirplane() { return get("qs-airplane", "0").equals("1"); }
+    public static void qsAirplane(boolean on) {
+        put("qs-airplane", on ? "1" : null);
+        Settings.get().put("global", "airplane_mode_on", on ? "1" : "0");
+    }
+    /** Screen brightness, 0..255 as Android counts it; the host sets the laptop panel to match. */
+    public static int qsBrightness() { try { return Math.max(0, Math.min(255, Integer.parseInt(get("qs-bright", "128")))); } catch (NumberFormatException e) { return 128; } }
+    public static void qsBrightness(int v) {
+        v = Math.max(0, Math.min(255, v));
+        put("qs-bright", v == 128 ? null : "" + v);
+        Settings.get().put("system", "screen_brightness", "" + v);
+        Sys.host("qs bright " + v);
+    }
+
     /** Does the status bar say how many pictures there were? */
     public static boolean meter() { return get("meter", "0").equals("1"); }
     public static void meter(boolean on) { put("meter", on ? "1" : "0"); apply(); }

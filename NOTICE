@@ -187,6 +187,17 @@ that begin with java, host, lang, apps or tools are complete.
       Copyright (C) 2005-2020 The Android Open Source Project
     Licence: [Apache-2.0]
 
+  Android Open Source Project, Quick Settings and Settings icons (Tahap 6): the framework's own
+    ic_qs_bluetooth, ic_qs_auto_rotate, ic_qs_airplane and ic_wifi_signal_4 of the guest
+    framework-res, shown by java/tinydroid/Shade.java, with the sun of
+    packages/apps/Settings res/drawable/ic_settings_display_white.xml; and, taken as they stand
+    from packages/apps/Settings res/drawable, ic_homepage_about, ic_homepage_apps,
+    ic_homepage_storage and ic_homepage_security with ic_phone_info, ic_apps, ic_storage_white
+    and ic_settings_security_white, in apps/home/res/drawable, with the homepage background
+    colours of that app's res/values/colors.xml
+      Copyright (C) 2017-2018 The Android Open Source Project
+    Licence: [Apache-2.0]
+
   bionic: texts for error numbers in natives/io.rs
       Copyright (C) 2012 The Android Open Source Project [BSD-2-Clause]
       Copyright (C) 1995, 1996, 1997, and 1998 WIDE Project. All rights reserved. [BSD-3-Clause]

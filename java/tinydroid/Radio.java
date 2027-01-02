@@ -34,7 +34,8 @@ final class Radio {
     }
 
     public abstract static class Wifi extends IWifiManager.Stub {
-        public int getWifiEnabledState() { return WifiManager.WIFI_STATE_ENABLED; }
+        public int getWifiEnabledState() { return Prefs.qsWifi() && !Prefs.qsAirplane() ? WifiManager.WIFI_STATE_ENABLED : WifiManager.WIFI_STATE_DISABLED; }
+        public boolean setWifiEnabled(String pkg, boolean on) { Prefs.qsWifi(on); return true; }
         /** A good connection that has no name: Android tells it only to apps that may know the place. */
         public WifiInfo getConnectionInfo(String pkg, String feat) {
             WifiInfo i = new WifiInfo();
