@@ -269,8 +269,9 @@ public abstract class Wm extends IWindowManager.Stub {
     }
     /** Pages that are windows of the computer have to know when something of ours lies above them. */
     static Runnable web;
-    /** Is there a window above this one that covers a part of `r`? */
-    boolean covers(IBinder t, Rect r) { Win me = of(t); if (me == null) return false; for (Win w : wins) if (w != me && w.shown() && w.z() > me.z() && Rect.intersects(w.frame, r)) return true; return false; }
+    /** Is there a window above this one that covers a part of `r`? The thin chrome of the system itself (the navigation bar at the bottom, the status bar at the top) does not count: a page that is a window of the computer is clipped to what can be seen, so it may stay and take the clicks itself. Counting the bar hid the page and left only a still picture of it, which nobody could press. A shade, a dialog or a keyboard is tall and still counts. */
+    boolean covers(IBinder t, Rect r) { Win me = of(t); if (me == null) return false; for (Win w : wins) if (w != me && w.shown() && w.z() > me.z() && Rect.intersects(w.frame, r) && !chrome(w)) return true; return false; }
+    private static boolean chrome(Win w) { return (w.a.type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY || w.a.type == WindowManager.LayoutParams.TYPE_STATUS_BAR) && w.frame.height() <= 96; }
     void restack() {
         ArrayList<Win> l = new ArrayList<>();
         for (Win w : wins) if (w.parent == null) l.add(w);
