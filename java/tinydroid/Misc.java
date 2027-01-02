@@ -24,7 +24,8 @@ import static tinydroid.Sys.tr;
 
 /** Small services; everything not written here answers with a default. */
 public final class Misc {
-    static boolean online() { return SystemProperties.getBoolean("tinydroid.net", true); }
+    /** The guest network: the computer has one, the Wi-Fi tile is on and airplane mode is off (Tahap 6). */
+    static boolean online() { return SystemProperties.getBoolean("tinydroid.net", true) && Prefs.qsWifi() && !Prefs.qsAirplane(); }
     /** The battery of the computer (Tahap 5, host/src/main.rs): {percent, charging, plugged in}, the last two 0 or 1. A computer without a battery, or one that does not say: 80, not charging, not plugged in, as it always was. */
     static int[] battery() {
         try {

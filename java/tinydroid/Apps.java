@@ -240,6 +240,27 @@ public final class Apps {
         File[] l = f.listFiles(); if (l != null) for (File x : l) rm(x); f.delete(); }
     /** Forget everything an app has stored, and what it has been allowed. */
     public static void clear(App a) { clear(a.pkg); }
+    /** Only its caches (Settings, Tahap 6): they grow back, nothing is lost. */
+    public static void clearCache(App a) {
+        for (String root : new String[] { "/data/user/0/" + a.pkg, "/data/user_de/0/" + a.pkg, "/storage/emulated/0/Android/data/" + a.pkg })
+            for (String name : new String[] { "cache", "code_cache" }) rm(new File(root, name));
+    }
+    /** The permissions an app asks for, as its manifest says (Settings, Tahap 6). */
+    public static List<String> permissions(App a) {
+        try {
+            PackageParser.Package p = new PackageParser().parsePackage(new File(Bundles.base(a.file)), 0);
+            ArrayList<String> l = new ArrayList<>(p.requestedPermissions);
+            java.util.Collections.sort(l);
+            return l;
+        } catch (Throwable e) { return new ArrayList<>(); }
+    }
+    /** Is this one of the permissions that need asking (Pm.dangerous)? */
+    public static boolean dangerous(String perm) { return Pm.dangerous(perm); }
+    /** Has somebody allowed this app this permission (Settings, Tahap 6)? Install-time ones are always allowed. */
+    public static boolean granted(String pkg, String perm) { return !Pm.dangerous(perm) || Pm.grants(pkg).contains(perm); }
+    public static void setGranted(String pkg, String perm, boolean on) {
+        Pm.grants(pkg, s -> { if (on) s.add(perm); else s.remove(perm); });
+    }
     static void clear(String pkg) { for (File f : new File[] { new File("/data/user/0", pkg), new File("/data/user_de/0", pkg), state(pkg), new File(Pm.GRANTS, pkg), new File(Store.ROOT, "Android/data/" + pkg) }) rm(f); }
     /** What is known about a file is not true any more. */
     static void forget(App a) { lost(a.file); }

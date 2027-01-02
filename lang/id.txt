@@ -1276,3 +1276,134 @@ Ukuran bilah navigasi
 
 Back, Home and Recents buttons at the bottom of apps, as on a phone. The app ends above them. They stay away in landscape, in games, in full screen and while you type. The home screen has them either way.
 Tombol Kembali, Beranda, dan Terbaru di bagian bawah aplikasi, seperti di ponsel. Aplikasi berakhir di atasnya. Tombol ini tidak muncul saat lanskap, bermain game, layar penuh, dan saat mengetik. Layar beranda selalu memilikinya.
+
+# ---- Quick Settings and Settings (Tahap 6) ----
+
+Wi-Fi
+Wi-Fi
+
+Bluetooth
+Bluetooth
+
+Auto-rotate
+Rotasi otomatis
+
+Airplane mode
+Mode pesawat
+
+Brightness
+Kecerahan
+
+No notifications
+Tidak ada notifikasi
+
+About phone
+Tentang ponsel
+
+Tinydroid, Android {0}
+Tinydroid, Android {0}
+
+What the guest storage holds
+Isi penyimpanan guest
+
+Installed apps, cache and data
+Aplikasi terpasang, cache, dan data
+
+Permissions
+Izin
+
+What each app may do
+Yang boleh dilakukan tiap aplikasi
+
+Tinydroid
+Tinydroid
+
+Device name
+Nama perangkat
+
+Android version
+Versi Android
+
+Model
+Model
+
+Manufacturer
+Produsen
+
+Build number
+Nomor build
+
+Security patch level
+Level patch keamanan
+
+Tinydroid is an Android compatibility layer on this computer, not a phone. The values above are what apps are told.
+Tinydroid adalah lapisan kompatibilitas Android di komputer ini, bukan ponsel. Nilai di atas adalah yang diberitahukan ke aplikasi.
+
+Counting…
+Menghitung…
+
+Internal storage
+Penyimpanan internal
+
+{0} used of {1}, {2} free
+{0} terpakai dari {1}, {2} bebas
+
+App data
+Data aplikasi
+
+Shared storage
+Penyimpanan bersama
+
+Shared storage is the folder apps see as the phone's storage, including TinydroidSnapshots.
+Penyimpanan bersama adalah folder yang dilihat aplikasi sebagai penyimpanan ponsel, termasuk TinydroidSnapshots.
+
+Package
+Paket
+
+Version
+Versi
+
+App size {0} · data {1} · cache {2}
+Ukuran aplikasi {0} · data {1} · cache {2}
+
+Clear cache
+Hapus cache
+
+Caches grow back; nothing is lost
+Cache akan terbentuk lagi; tidak ada yang hilang
+
+Cache cleared
+Cache dihapus
+
+A snapshot is saved first, so it can be undone
+Snapshot disimpan dulu, jadi bisa dibatalkan
+
+What this app may do
+Yang boleh dilakukan aplikasi ini
+
+Saved copies of this app's data
+Salinan tersimpan data aplikasi ini
+
+Clear data of {0}?
+Hapus data {0}?
+
+Its data is saved as a snapshot first (TinydroidSnapshots), then cleared. You can restore it from Snapshots.
+Datanya disimpan sebagai snapshot dulu (TinydroidSnapshots), lalu dihapus. Kamu bisa memulihkannya dari Snapshots.
+
+Data cleared. The snapshot is in TinydroidSnapshots.
+Data dihapus. Snapshot-nya ada di TinydroidSnapshots.
+
+Snapshot failed ({0}). Nothing was cleared.
+Snapshot gagal ({0}). Tidak ada yang dihapus.
+
+This app asks for no permissions.
+Aplikasi ini tidak meminta izin apa pun.
+
+Tap to allow or deny
+Ketuk untuk mengizinkan atau menolak
+
+Allowed at install
+Diizinkan saat pemasangan
+
+A change applies the next time the app opens.
+Perubahan berlaku saat aplikasi dibuka lagi.

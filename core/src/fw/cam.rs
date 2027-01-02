@@ -569,6 +569,53 @@ pub fn register(n: &mut Nats) {
             Ok(0)
         });
     }
+    // android.hardware.camera2.legacy.LegacyCameraDevice: the framework's
+    // own legacy shim asks what a surface is before it configures it.
+    // Missing, these answered 0: a size of 0x0 and format 0, which the
+    // shim then had to guess around (seen in WhatsApp's log). The type
+    // is the surface's pixel format, as on a phone: what an ImageReader
+    // asked for, PRIVATE for a preview texture or view.
+    n.class("Landroid/hardware/camera2/legacy/LegacyCameraDevice;");
+    fn surf_of(vm: &Vm, r: u32) -> Option<SurfRc> {
+        if r == 0 { return None; }
+        let h = vm.get_field(r, "mNativeObject") as i64;
+        if h == 0 { None } else { Some(unsafe { &*(h as usize as *const SurfRc) }.clone()) }
+    }
+    n.n("nativeDetectSurfaceType", |vm, a| {
+        let fmt = surf_of(vm, a.r(0)).and_then(|s| s.borrow().line.as_ref().map(|l| l.fmt())).unwrap_or(PRIVATE);
+        Ok(fmt as u32 as u64)
+    });
+    // dataspace 0 is "unknown", which the framework treats as sRGB
+    n.n("nativeDetectSurfaceDataspace", |_, _| Ok(0));
+    n.n("nativeDetectSurfaceDimens", |vm, a| {
+        if let Some(s) = surf_of(vm, a.r(0)) {
+            let (w, h) = { let m = s.borrow(); (m.w, m.h) };
+            if a.r(1) != 0 && vm.heap.len(a.r(1)) >= 2 {
+                vm.heap.w32(a.r(1), 8, w as u32);
+                vm.heap.w32(a.r(1), 12, h as u32);
+            }
+        }
+        Ok(0)
+    });
+    n.n("nativeDetectTextureDimens", |vm, a| {
+        let h = if a.r(0) == 0 { 0 } else { vm.get_field(a.r(0), "mSurfaceTexture") as i64 };
+        if h != 0 {
+            let s = unsafe { &*(h as usize as *const SurfRc) }.clone();
+            let (w, hh) = { let m = s.borrow(); (m.w, m.h) };
+            if a.r(1) != 0 && vm.heap.len(a.r(1)) >= 2 {
+                vm.heap.w32(a.r(1), 8, w as u32);
+                vm.heap.w32(a.r(1), 12, hh as u32);
+            }
+        }
+        Ok(0)
+    });
+    // usage flags: a preview consumer is what the shim may assume
+    n.n("nativeDetectSurfaceUsageFlags", |_, _| Ok(0x100)); // GRALLOC_USAGE_HW_TEXTURE
+    n.n("nativeGetSurfaceId", |vm, a| Ok(surf_of(vm, a.r(0)).map_or(0, |s| s.borrow().id)));
+    for name in ["nativeConnectSurface", "nativeDisconnectSurface", "nativeSetNextTimestamp", "nativeSetScalingMode", "nativeSetSurfaceDimens", "nativeSetSurfaceFormat", "nativeSetSurfaceOrientation"] {
+        n.n(name, |_, _| Ok(0));
+    }
+    n.n("nativeGetJpegFooterSize", |_, _| Ok(0));
     // the door for java/tinydroid/Cam.java
     n.class("Ltinydroid/Cam;");
     n.n("has", |vm, _| Ok(vm.host.has_cam() as u64));

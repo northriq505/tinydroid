@@ -1027,6 +1027,9 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Event::Other(s) if s.starts_with("mute ") => os::MUTE.store(s.ends_with('1') as u32, std::sync::atomic::Ordering::Relaxed),
                 Event::Other(s) if s.starts_with("mic ") => w::mic(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("cam ") => w::cam(s.ends_with('1')),
+                // Quick Settings (Tahap 6): "qs wifi 0|1", "qs bright 0..255"
+                Event::Other(s) if s.starts_with("qs wifi ") => os::qs_wifi(s.ends_with('1')),
+                Event::Other(s) if s.starts_with("qs bright ") => os::qs_bright(s[10..].parse().unwrap_or(128)),
                 Event::Other(s) if s == "pick" => w::pick(None),
                 Event::Other(s) if s.starts_with("fps ") => w::fps(s[4..].parse().unwrap_or(0)),
                 Event::Other(s) if s.starts_with("full ") => w::full(s.ends_with('1')),

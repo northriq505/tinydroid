@@ -129,6 +129,18 @@ pub fn power() -> Option<(u8, bool, bool)> {
     }
     None
 }
+/// Quick Settings (Tahap 6) on Linux: brightness through the backlight
+/// device when one is writable; Wi-Fi is left to the desktop (no radio
+/// switch without asking the network manager, which is the user's).
+pub fn qs_wifi(on: bool) { eprintln!("qs wifi {}: not driven on this host", if on { "on" } else { "off" }); }
+pub fn qs_bright(v: u32) {
+    if let Ok(d) = std::fs::read_dir("/sys/class/backlight") {
+        for e in d.flatten() {
+            let max: u32 = std::fs::read_to_string(e.path().join("max_brightness")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            if max > 0 { let _ = std::fs::write(e.path().join("brightness"), format!("{}", (v.min(255) * max / 255).max(1))); }
+        }
+    }
+}
 pub fn crowd() { sock::crowd(); }
 /// Keep a socket open over `again`.
 pub fn inherit(s: sock::Sock) { unsafe { libc::fcntl(s, libc::F_SETFD, 0); } }

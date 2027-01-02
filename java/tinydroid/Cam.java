@@ -299,6 +299,12 @@ public final class Cam extends Activity {
         set(m, names, CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES, new int[] { CameraCharacteristics.STATISTICS_OIS_DATA_MODE_OFF });
         set(m, names, CameraCharacteristics.INFO_VERSION, "1.0");
         set(m, names, CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES, new int[] { CameraCharacteristics.DISTORTION_CORRECTION_MODE_OFF });
+        // No logical multi-camera: the physical ids are an empty byte
+        // string and there are no physical request keys. Apps that ask
+        // getPhysicalCameraIds()/getAvailablePhysicalCameraRequestKeys()
+        // must hear "none", not meet a missing key.
+        set(m, names, CameraCharacteristics.LOGICAL_MULTI_CAMERA_PHYSICAL_IDS, new byte[0]);
+        set(m, names, CameraCharacteristics.REQUEST_AVAILABLE_PHYSICAL_CAMERA_REQUEST_KEYS, new int[0]);
         // The available-keys lists: characteristics is exactly the keys
         // set above plus the stream configuration map the framework
         // derives from them; request/result are collected by building a
@@ -529,7 +535,14 @@ public final class Cam extends Activity {
             fillResult(m, stamp(), frameNumber, null);
             try {
                 cb.onCaptureStarted(extras(requestId, frameNumber), stamp());
-                cb.onResultReceived(m, extras(requestId, frameNumber), null);
+                // The third argument is the physical cameras' results, an
+                // array the framework walks to build the TotalCaptureResult
+                // (TotalCaptureResult.<init> iterates it). Null there is a
+                // NullPointerException ("Attempt to get length of null
+                // array") in every Camera2 app, WhatsApp's in-chat camera
+                // first. This camera has no physical cameras under it, so
+                // the honest answer is an empty array, never null.
+                cb.onResultReceived(m, extras(requestId, frameNumber), new PhysicalCaptureResultInfo[0]);
             } catch (RemoteException e) { }
         }
 
