@@ -59,7 +59,11 @@ final class Nav {
         bar.setBackgroundColor(0xff10141c);
         bar.addView(button(0, "Back", v -> back()), new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(button(1, "Home", v -> { if (!Atm.get().going()) Atm.get().leave("home"); }), new LinearLayout.LayoutParams(0, -1, 1));
-        bar.addView(button(2, "Recents", v -> Recents.show()), new LinearLayout.LayoutParams(0, -1, 1));
+        View rec = button(2, "Recents", v -> Recents.show());
+        // long-press Recents: picture-in-picture small window (Tahap 7,
+        // only for an app whose profile turns PiP on)
+        rec.setOnLongClickListener(v -> { Wm.get().pipToggle(); return true; });
+        bar.addView(rec, new LinearLayout.LayoutParams(0, -1, 1));
         h.post(poll);
     }
     /** Where it may stand now. */

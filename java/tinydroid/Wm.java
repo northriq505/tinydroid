@@ -119,10 +119,46 @@ public abstract class Wm extends IWindowManager.Stub {
         Gravity.apply(a.gravity, W, H, p, (int) (a.x + a.horizontalMargin * pw), (int) (a.y + a.verticalMargin * ph), w.frame);
         if (!free) Gravity.applyDisplay(a.gravity, d, w.frame);
     }
+    // ---- picture-in-picture presentation (Tahap 7) ----
+    // A small window over the rest, for a video call or playback, when the
+    // app's profile turns PiP on. Presentation only: the app keeps its
+    // full-size window and layout, its surface is shown small in a corner,
+    // draggable, and a tap puts it back. True Android PiP (the app
+    // relayouts into the small window) is not claimed. Nav inset, shade,
+    // IME and landscape games are untouched: only the base window's
+    // surface moves, and only while PiP is on.
+    boolean pipOn;
+    private final Rect pipRect = new Rect();
+    private float pipDx, pipDy, pipDownX, pipDownY;
+    private boolean pipDrag;
+    private Win pipWin() {
+        for (Win w : wins) if (w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && w.shown() && w.on == null) return w;
+        return null;
+    }
+    void pip(boolean on) {
+        if (!Prefs.pip()) on = false;
+        if (on == pipOn) return;
+        Win w = pipWin();
+        if (on && w == null) return;
+        pipOn = on;
+        if (on) {
+            Rect d = screen();
+            int pw = Math.min(dp(240), d.width() * 2 / 3);
+            int ph = pw * 9 / 16;
+            pipRect.set(d.right - pw - dp(12), d.bottom - ph - navInset(w) - dp(12), d.right - dp(12), d.bottom - navInset(w) - dp(12));
+        }
+        for (Win x : new ArrayList<>(wins)) place(x);
+        Log.i("tinydroid", "pip " + (on ? "on " + pipRect : "off"));
+    }
+    void pipToggle() { pip(!pipOn); }
+    private boolean pipHit(float x, float y) { return pipOn && pipRect.contains((int) x, (int) y); }
+
     private void place(Win w) {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             if (w.sc != null) {
-                t.setLayer(w.sc, w.z()).setPosition(w.sc, w.frame.left + w.animX, w.frame.top + w.animY).setBufferSize(w.sc, w.frame.width(), w.frame.height()).setAlpha(w.sc, w.a.alpha * w.animA).setSecure(w.sc, (w.a.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+                boolean pip = pipOn && w == pipWin();
+                if (pip) t.setLayer(w.sc, 90000).setPosition(w.sc, pipRect.left, pipRect.top).setBufferSize(w.sc, pipRect.width(), pipRect.height()).setAlpha(w.sc, w.a.alpha).setSecure(w.sc, (w.a.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+                else t.setLayer(w.sc, w.z()).setPosition(w.sc, w.frame.left + w.animX, w.frame.top + w.animY).setBufferSize(w.sc, w.frame.width(), w.frame.height()).setAlpha(w.sc, w.a.alpha * w.animA).setSecure(w.sc, (w.a.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
                 if (w.vis == View.VISIBLE && (w.parent == null || w.parent.vis == View.VISIBLE)) t.show(w.sc); else t.hide(w.sc);
             }
             dim(t);
@@ -144,6 +180,7 @@ public abstract class Wm extends IWindowManager.Stub {
     }
     /** A window has drawn itself for the first time: it arrives. */
     void enter(Win w) {
+        if (w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && Prefs.pip() && !pipOn) new Handler(Boot.looper).postDelayed(() -> pip(true), 600);
         if (w.entered || w.sc == null || still(w)) { w.entered = true; return; }
         w.entered = true;
         boolean base = w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
@@ -408,6 +445,24 @@ public abstract class Wm extends IWindowManager.Stub {
         // Tahap 3: fingers beyond the mouse (key mapping) carry their id in meta
         if (meta != 0 || !w.digits.isEmpty()) { w.multi(action, x, y, meta, time); return; }
         if (w.drag != null && action != 0) { w.draw(action, x, y); return; }
+        // PiP: a finger on the small window drags it; a tap restores it.
+        // The app itself hears nothing of this, as on a phone.
+        if (w.pipOn && (w.pipDrag || action == 0 && w.pipHit(x, y))) {
+            if (action == 0) { w.pipDrag = true; w.pipDx = x - w.pipRect.left; w.pipDy = y - w.pipRect.top; w.pipDownX = x; w.pipDownY = y; }
+            else if (action == 2 && w.pipDrag) {
+                Rect d = w.screen();
+                int pw = w.pipRect.width(), ph = w.pipRect.height();
+                int l = Math.max(0, Math.min(d.right - pw, (int) (x - w.pipDx)));
+                int t = Math.max(w.barHeight(), Math.min(d.bottom - ph, (int) (y - w.pipDy)));
+                w.pipRect.set(l, t, l + pw, t + ph);
+                Win b = w.pipWin(); if (b != null) w.place(b);
+            } else if (action == 1 || action == 3) {
+                boolean tap = Math.abs(x - w.pipDownX) < w.dp(12) && Math.abs(y - w.pipDownY) < w.dp(12);
+                w.pipDrag = false;
+                if (tap && action == 1) w.pip(false);
+            }
+            return;
+        }
         if (action == 0 && w.wheels) w.lift.run();
         if (action != 2) w.tell(-1);
         if (action == 0) { w.lt = at; w.lx = x; w.ly = y; w.touch = w.hit((int) x, (int) y); for (Win i : w.sorted()) Log.i("tinydroid", (i == w.touch ? "touch -> " : "         ") + i.a.getTitle() + " " + i.frame + " type " + i.a.type + " flags " + Integer.toHexString(i.a.flags) + " alpha " + i.a.alpha + (i.shown() ? "" : " hidden") + (i == w.focus ? " focus" : "")); }

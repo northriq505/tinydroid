@@ -353,11 +353,15 @@ public class Home extends Activity {
             { "keys", tr("Key mapping (WASD and mouse)"), null, "1", "0" },
             { "joy", tr("Joystick side"), null, "left", "right" },
             { "look", tr("Mouse look speed"), null, "0.5", "1", "2" },
+            { "size", tr("Window size"), null, "540x960", "720x1280", "960x540", "1280x720" },
+            { "pip", tr("Picture-in-picture (small window)"), null, "1", "0" },
+            { "root", tr("Fake root (presentation only)"), null, "1", "0" },
+            { "gms", tr("microG (Play services)"), null, "1", "0" },
         };
         List<String> l = new ArrayList<>();
         for (String[] r : rows) {
             String v = m.get(r[0]);
-            String shown = v == null ? tr("default") : r[0].equals("landscape") || r[0].equals("net") || r[0].equals("keys") ? (v.equals("1") ? tr("on") : tr("off")) : r[0].equals("joy") ? (v.equals("right") ? tr("right") : tr("left")) : r[0].equals("budget") ? v + " MB" : v;
+            String shown = v == null ? (r[0].equals("pip") || r[0].equals("root") || r[0].equals("gms") ? tr("off") : tr("default")) : r[0].equals("landscape") || r[0].equals("net") || r[0].equals("keys") || r[0].equals("pip") || r[0].equals("root") || r[0].equals("gms") ? (v.equals("1") ? tr("on") : tr("off")) : r[0].equals("joy") ? (v.equals("right") ? tr("right") : tr("left")) : r[0].equals("budget") ? v + " MB" : v;
             l.add(r[1] + ": " + shown);
         }
         new AlertDialog.Builder(this).setTitle(a.label + " — " + tr("Profile")).setItems(l.toArray(new String[0]), (d, i) -> {

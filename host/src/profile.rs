@@ -36,7 +36,7 @@ pub fn apply(data: &str, pkg: &str, cfg: &mut Config, given: &[&str]) -> Vec<&'s
     let Some(line) = text.lines().find(|l| l.split_whitespace().next() == Some(pkg)) else { return laid };
     for kv in line.split_whitespace().skip(1) {
         let Some((k, v)) = kv.split_once('=') else { continue };
-        let opt = match k { "budget" => "--budget", "dpi" => "--dpi", "size" => "--size", "landscape" => "--landscape", "net" => "--net", "fps" => "--fps", _ => continue };
+        let opt = match k { "budget" => "--budget", "dpi" => "--dpi", "size" => "--size", "landscape" => "--landscape", "net" => "--net", "fps" => "--fps", "pip" | "root" | "gms" => "", _ => continue };
         if given.contains(&opt) || (k == "net" && given.contains(&"--offline")) { continue; }
         let mut did = true;
         match k {
@@ -46,9 +46,16 @@ pub fn apply(data: &str, pkg: &str, cfg: &mut Config, given: &[&str]) -> Vec<&'s
             "landscape" => set_prop(cfg, "tinydroid.rotate", if v == "1" { "1" } else { "0" }),
             "net" => cfg.net = v != "0",
             "fps" => if let Ok(n) = v.parse::<u32>() { set_prop(cfg, "tinydroid.fps", &n.to_string()); } else { did = false; },
+            // Tahap 7 helpers, all off unless the profile says 1: a small
+            // picture-in-picture window, fake-root presentation (su stub,
+            // test-keys; never a real privilege), and microG presentation
+            // (signature spoofing for an installed microG, nothing bundled).
+            "pip" => set_prop(cfg, "tinydroid.pip", if v == "1" { "1" } else { "0" }),
+            "root" => { let on = v == "1"; set_prop(cfg, "tinydroid.root", if on { "1" } else { "0" }); if on { set_prop(cfg, "ro.build.tags", "test-keys"); } },
+            "gms" => set_prop(cfg, "tinydroid.gms", if v == "1" { "1" } else { "0" }),
             _ => did = false,
         }
-        if did { laid.push(match k { "budget" => "budget", "dpi" => "dpi", "size" => "size", "landscape" => "landscape", "net" => "net", _ => "fps" }); }
+        if did { laid.push(match k { "budget" => "budget", "dpi" => "dpi", "size" => "size", "landscape" => "landscape", "net" => "net", "fps" => "fps", "pip" => "pip", "root" => "root", _ => "gms" }); }
     }
     if !laid.is_empty() { eprintln!("profile of {pkg}: {}", laid.join(" ")); }
     laid
@@ -92,6 +99,14 @@ mod tests {
         let mut cfg = Config::default();
         apply(d.to_str().unwrap(), "org.missing", &mut cfg, &[]);
         assert_eq!(cfg.budget_mb, 50);
+        // Tahap 7 helpers ride the same line
+        std::fs::write(d.join("data/system/profiles"), "com.video pip=1 root=1 gms=1 size=960x540\n").unwrap();
+        let mut cfg = Config::default();
+        apply(d.to_str().unwrap(), "com.video", &mut cfg, &[]);
+        assert_eq!((cfg.w, cfg.h), (960, 540));
+        for (k, v) in [("tinydroid.pip", "1"), ("tinydroid.root", "1"), ("ro.build.tags", "test-keys"), ("tinydroid.gms", "1")] {
+            assert!(cfg.props.contains(&(k.into(), v.into())), "{k}");
+        }
     }
     #[test]
     fn mapping_is_off_unless_asked() {

@@ -50,6 +50,16 @@ public final class Prefs {
     public static int navSize() { try { return Math.max(28, Math.min(56, Integer.parseInt(get("navsize", "36")))); } catch (NumberFormatException e) { return 36; } }
     public static void navSize(int dp) { put("navsize", dp == 36 ? null : "" + Math.max(28, Math.min(56, dp))); Nav.refresh(); }
 
+    // ---- Tahap 7 helpers: per-app profile switches, read from the
+    // properties the host lays down (host/src/profile.rs). All off unless
+    // the profile of this app says so.
+    /** Picture-in-picture small window for this app (tinydroid.Wm). */
+    public static boolean pip() { return android.os.SystemProperties.get("tinydroid.pip", "0").equals("1"); }
+    /** Fake-root presentation: su stub and test-keys, no real privilege. */
+    public static boolean root() { return android.os.SystemProperties.get("tinydroid.root", "0").equals("1"); }
+    /** microG presentation: an installed microG may present Google's signature. */
+    public static boolean gms() { return android.os.SystemProperties.get("tinydroid.gms", "0").equals("1"); }
+
     // ---- Quick Settings (Tahap 6): the tiles in the shade (tinydroid.Shade).
     // Wi-Fi and brightness drive the computer itself through the host
     // ("qs wifi 0", "qs bright 128"); Bluetooth, rotation lock and airplane

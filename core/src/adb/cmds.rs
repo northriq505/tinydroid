@@ -236,7 +236,9 @@ fn owner(p: &str) -> (u32, u32) { owner_of(p, 10085) }
 const BUILTIN: [&str; 26] = [":", ".", "source", "true", "false", "cd", "pwd", "echo", "printf", "test", "[", "[[", "export", "unset", "set", "shift", "exit", "return", "break", "continue", "read", "exec", "eval", "type", "command", "local"];
 const PROGRAMS: [&str; 100] = ["am", "appops", "awk", "base64", "basename", "bugreport", "cal", "cat", "chcon", "chmod", "chown", "chgrp", "clear", "cmd", "cmp", "content", "cp", "cut", "date", "dd", "df", "dirname", "dmesg", "du", "dumpsys", "env", "expr", "file", "find", "free", "getenforce", "getprop", "grep", "egrep", "fgrep", "groups", "head", "hostname", "id", "ime", "input", "kill", "killall", "ln", "logcat", "log", "ls", "md5sum", "mkdir", "mktemp", "monkey", "more", "mount", "mv", "netstat", "nl", "nohup", "pgrep", "pidof", "pkill", "pm", "printenv", "ps", "readlink", "realpath", "reboot", "restorecon", "rev", "rm", "rmdir", "run-as", "screencap", "sed", "seq", "service", "setenforce", "setprop", "settings", "sh", "sha1sum", "sha256sum", "sleep", "sort", "stat", "svc", "sync", "tac", "tail", "tee", "time", "timeout", "top", "touch", "toybox", "tr", "uiautomator", "uname", "uniq", "uptime", "wc"];
 const MORE: [&str; 17] = ["game", "gl", "cores", "web", "rotate", "which", "whoami", "wm", "xargs", "xxd", "yes", "start", "stop", "umask", "fps", "rate", "help"];
-pub fn find(cx: &Cx, n: &str) -> Option<String> { if cx.app() && exec::hidden(n) { None } else if PROGRAMS.contains(&n) || MORE.contains(&n) && n != "umask" { Some(format!("/system/bin/{n}")) } else { None } }
+/// Fake-root presentation (Tahap 7): only when the app's profile asks.
+pub fn root_on(cx: &Cx) -> bool { cx.vm().props.iter().any(|p| p.0 == "tinydroid.root" && p.1 == "1") }
+pub fn find(cx: &Cx, n: &str) -> Option<String> { if cx.app() && exec::hidden(n) { None } else if n == "su" { root_on(cx).then(|| "/system/bin/su".into()) } else if PROGRAMS.contains(&n) || MORE.contains(&n) && n != "umask" { Some(format!("/system/bin/{n}")) } else { None } }
 /// Every program that can be started by its name
 pub fn names() -> impl Iterator<Item = &'static str> { PROGRAMS.iter().chain(MORE.iter()).copied() }
 
@@ -244,7 +246,7 @@ pub fn names() -> impl Iterator<Item = &'static str> { PROGRAMS.iter().chain(MOR
 pub fn file(cx: &Cx, n: &str) -> bool { !n.is_empty() && (find(cx, n).is_some() || WORDS.contains(&n)) }
 const WORDS: [&str; 7] = ["echo", "printf", "test", "[", "true", "false", "pwd"];
 /// What an app finds there
-pub fn tools() -> impl Iterator<Item = &'static str> { names().filter(|n| *n != "umask" && !exec::hidden(n)).chain(WORDS) }
+pub fn tools(vm: &crate::vm::Vm) -> Vec<&'static str> { let mut v: Vec<&'static str> = names().filter(|n| *n != "umask" && !exec::hidden(n)).chain(WORDS).collect(); if vm.props.iter().any(|p| p.0 == "tinydroid.root" && p.1 == "1") { v.push("su"); } v }
 /// Run one command: a word of the shell itself, or a program.
 pub async fn run(sh: &mut Sh, a: Vec<String>, fd: Fds) -> i32 {
     let cx = sh.cx.clone();
@@ -350,6 +352,28 @@ pub async fn run(sh: &mut Sh, a: Vec<String>, fd: Fds) -> i32 {
             while let Some(x) = a.get(i) { if x == "-c" { cmd = a.get(i + 1).cloned(); i += 2; break; } if x.starts_with('-') && x.len() > 1 { if x[1..].contains('c') { cmd = a.get(i + 1).cloned(); i += 2; break; } for c in x[1..].chars() { s.flags.push(c); } i += 1; } else { break; } }
             if let Some(c) = cmd { s.args = std::iter::once(a.get(i).cloned().unwrap_or("sh".into())).chain(a.get(i + 1..).unwrap_or(&[]).iter().cloned()).collect(); let r = s.eval(&c, fd).await; return s.over.unwrap_or(r); }
             if let Some(f) = a.get(i) { let p = s.path(f); s.args = a[i..].to_vec(); return match cx.vm().ext.files.slurp(&p) { Some(b) => { let r = s.eval(&String::from_utf8_lossy(&b), fd).await; s.over.unwrap_or(r) } None => { fd.e.write(cx, format!("sh: {f}: No such file or directory\n").as_bytes()).await; 127 } }; }
+            super::sh::program(&mut s, fd).await
+        }
+        // Fake root (Tahap 7): presentation only. The shell answers as
+        // uid 0 so an app that requires root to function can start; no
+        // real privilege exists behind it, and file access keeps the
+        // guest's own rules. Off unless the profile says root=1.
+        "su" => {
+            if !root_on(cx) { fd.e.write(cx, format!("/system/bin/sh: {full}: inaccessible or not found\n").as_bytes()).await; return 127; }
+            let mut s = sh.clone();
+            s.turn(0);
+            let mut i = 1;
+            let mut cmd = None;
+            while let Some(x) = a.get(i) {
+                if x == "-c" || x == "--command" { cmd = a.get(i + 1).cloned(); i += 2; break; }
+                if x.starts_with('-') && x.len() > 1 { i += 1; continue; }
+                // su <user> [-c cmd]: the user is presentation too
+                i += 1;
+            }
+            // log the command name only, never its arguments
+            let what = cmd.as_deref().and_then(|c| c.split_whitespace().next()).unwrap_or("shell").rsplit('/').next().unwrap_or("shell").to_string();
+            cx.vm().log(4, "tinydroid", &format!("su invoked: {what}"));
+            if let Some(c) = cmd { s.args = vec!["su".into()]; let r = s.eval(&c, fd).await; return s.over.unwrap_or(r); }
             super::sh::program(&mut s, fd).await
         }
         "toybox" => { if a.len() == 1 { return say(names().collect::<Vec<_>>().join(" ") + "\n").await; } sh.call(a[1..].to_vec(), fd).await }
