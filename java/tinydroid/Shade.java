@@ -40,8 +40,8 @@ final class Shade {
     };
     private int dp(float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 
-    static void open() { if (now != null) { shut(); return; } now = new Shade(); }
-    static void shut() { Shade s = now; now = null; if (s != null) s.w.removeView(s.all); }
+    static void open() { if (now != null) { shut(); return; } now = new Shade(); Log.i("tinydroid", "shade open"); }
+    static void shut() { Shade s = now; now = null; if (s != null) { s.w.removeView(s.all); Log.i("tinydroid", "shade shut"); } }
     /** Some have come or gone */
     static void changed() { if (now != null) now.fill(); }
 
