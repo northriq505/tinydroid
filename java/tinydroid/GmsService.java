@@ -1,8 +1,10 @@
 package tinydroid;
 
+import android.accounts.AccountManager;
 import android.app.Service;
 import android.content.Intent;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
@@ -29,19 +31,32 @@ public final class GmsService extends Service {
     private IBinder binder;
     public void onCreate() {
         super.onCreate();
-        Log.i("tinydroid", "built-in gms service created package=" + getPackageName());
+        Log.w("tinydroid", "built-in gms service created package=" + getPackageName());
     }
     public int onStartCommand(Intent i, int flags, int startId) {
-        Log.i("tinydroid", "built-in gms service start package=" + getPackageName() + " action=" + (i == null ? null : i.getAction()));
+        Log.w("tinydroid", "built-in gms service start package=" + getPackageName() + " action=" + (i == null ? null : i.getAction()));
         return START_NOT_STICKY;
     }
     public IBinder onBind(Intent i) {
         final String act = i == null ? "" : String.valueOf(i.getAction());
-        Log.i("tinydroid", "built-in gms service bind package=" + getPackageName() + " action=" + act);
+        Log.w("tinydroid", "built-in gms service bind package=" + getPackageName() + " action=" + act);
         if (binder == null) binder = new Binder() {
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
                 if (code == INTERFACE_TRANSACTION) { reply.writeString(act); return true; }
-                if (reply != null) reply.writeNoException();
+                Log.w("tinydroid", "built-in gms service transact action=" + act + " code=" + code);
+                if (reply != null) {
+                    reply.writeNoException();
+                    // the auth service (IAuthManagerService) answers
+                    // every method with a Bundle; an empty reply made
+                    // GoogleAuthUtil read accounts as null and throw
+                    // "Key_Accounts is Null" (fix4). Carry a valid
+                    // KEY_ACCOUNTS, empty when signed out.
+                    if (act.contains(".auth")) {
+                        Bundle b = new Bundle();
+                        b.putParcelableArray(AccountManager.KEY_ACCOUNTS, Accounts.visible(null));
+                        b.writeToParcel(reply, 0);
+                    }
+                }
                 return true;
             }
         };

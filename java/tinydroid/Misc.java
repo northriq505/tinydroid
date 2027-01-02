@@ -408,8 +408,15 @@ public final class Misc {
         public int getProperty(int id, BatteryProperty p) { int[] b = battery(); p.setLong(id == BatteryManager.BATTERY_PROPERTY_CAPACITY ? b[0] : id == BatteryManager.BATTERY_PROPERTY_STATUS ? batteryStatus(b) : 0); return 0; }
     }
     public abstract static class Idle extends IDeviceIdleController.Stub {
-        public boolean isPowerSaveWhitelistApp(String p) { return Prefs.stays(p); }
-        public boolean isPowerSaveWhitelistExceptIdleApp(String p) { return Prefs.stays(p); }
+        // Tinydroid never dozes microG, so with microG on its
+        // packages are always ignoring battery optimizations;
+        // answering false made Morphe open with an "Action needed:
+        // MicroG battery optimizations must be disabled" dialog
+        // (fix4)
+        public boolean isPowerSaveWhitelistApp(String p) { boolean r = Prefs.stays(p) || Gms.spoof(p); if (Gms.pkg(p)) android.util.Log.w("tinydroid", "gms battery whitelist package=" + p + " ignoring=" + r); return r; }
+        public boolean isPowerSaveWhitelistExceptIdleApp(String p) { return isPowerSaveWhitelistApp(p); }
+        public void addPowerSaveWhitelistApp(String p) { if (p != null) Prefs.stays(p, true); }
+        public void removePowerSaveWhitelistApp(String p) { if (p != null && !Gms.spoof(p)) Prefs.stays(p, false); }
     }
     /** Alarms are delayed messages: there is no other process to wake. */
     public abstract static class Alarm extends IAlarmManager.Stub {

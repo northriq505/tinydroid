@@ -151,11 +151,28 @@ public abstract class Accounts extends IAccountManager.Stub {
     private synchronized Account[] seen(String type) {
         ArrayList<Account> l = new ArrayList<>();
         String pkg = me();
-        for (Kind k : all().values()) if (type == null || type.equals(k.type)) for (One o : k.l)
-            // Tahap 7: an app with microG on sees the Google accounts
-            // microG added, as it would on a phone with Play services
-            if (sees(shown(k, o, pkg, k.mine)) || Gms.on() && Gms.accountType(k.type)) l.add(new Account(o.name, k.type));
+        // Tahap 7: an app with microG on sees the Google accounts
+        // microG added, as it would on a phone with Play services,
+        // under whichever family name it asks for: an account added
+        // in Morphe microG (type app.morphe) answers a com.google
+        // query too, renamed to the asked-for type, and the other
+        // way round. Without this the fetch came back with no
+        // KEY_ACCOUNTS the client could use and Morphe finished
+        // itself (fix4).
+        boolean gms = type != null && Gms.on() && Gms.accountType(type);
+        for (Kind k : all().values()) if (type == null || type.equals(k.type) || gms && Gms.accountType(k.type)) for (One o : k.l)
+            if (sees(shown(k, o, pkg, k.mine)) || Gms.on() && Gms.accountType(k.type)) {
+                Account a = new Account(o.name, gms ? type : k.type);
+                if (!l.contains(a)) l.add(a);
+            }
         return l.toArray(new Account[0]);
+    }
+    /** The accounts an app with microG on may see, for the built-in
+        GMS provider/service stubs; empty, never null, when signed out. */
+    static Account[] visible(String type) {
+        Account[] a = get().seen(type == null || type.isEmpty() ? "com.google" : type);
+        Log.w("tinydroid", "gms account fetch type=" + type + " count=" + a.length);
+        return a;
     }
     public Account[] getAccountsAsUser(String type, int user, String pkg) { return seen(type); }
     public Account[] getAccountsForPackage(String pkg, int uid, String by) { return seen(null); }
@@ -315,7 +332,7 @@ public abstract class Accounts extends IAccountManager.Stub {
             // no microG installed: signed-out use works through the
             // built-in layer, but adding a Google account is real
             // microG's work; say so instead of a bind failure
-            android.util.Log.i("tinydroid", "gms addAccount type=" + type + " needs an installed microG");
+            android.util.Log.w("tinydroid", "gms addAccount type=" + type + " needs an installed microG");
             r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not installed");
             return;
         }
@@ -345,13 +362,20 @@ public abstract class Accounts extends IAccountManager.Stub {
     }
     private void accounts(IAccountManagerResponse r, String type, String[] f, Seen then) throws RemoteException {
         Account[] a = seen(type);
-        which(r, type, f, f == null || f.length == 0 ? new Account[0] : a, 0, new ArrayList<>(f == null || f.length == 0 ? Arrays.asList(a) : Collections.emptyList()), then);
+        Log.w("tinydroid", "gms account fetch type=" + type + " count=" + a.length);
+        // features are the authenticator's to judge; with none
+        // installed (zero-install microG) no account has them, and
+        // the answer is still a valid empty KEY_ACCOUNTS bundle,
+        // never a bind failure the client reads as accounts null
+        boolean ask = f != null && f.length > 0 && a.length > 0 && auths().containsKey(type);
+        which(r, type, f, ask ? a : new Account[0], 0, new ArrayList<>(f == null || f.length == 0 ? Arrays.asList(a) : Collections.emptyList()), then);
     }
     public void getAccountsByFeatures(IAccountManagerResponse r, String type, String[] f, String pkg) throws RemoteException { if (type == null) throw new IllegalArgumentException("accountType is null"); accounts(r, type, f, b -> b); }
     public void getAccountByTypeAndFeatures(IAccountManagerResponse r, String type, String[] f, String pkg) throws RemoteException {
         if (type == null) throw new IllegalArgumentException("accountType is null");
         accounts(r, type, f, b -> {
             Parcelable[] a = b.getParcelableArray(AccountManager.KEY_ACCOUNTS);
+            if (a == null) a = new Parcelable[0];
             // several: somebody has to say which one
             if (a.length > 1) { Atm.get().start(new Intent().setClassName("android", "tinydroid.Ask").putExtra(AccountManager.KEY_ACCOUNTS, a).putExtra(AccountManager.KEY_ACCOUNT_MANAGER_RESPONSE, new AccountManagerResponse(r)), null, null, -1); return null; }
             Bundle o = new Bundle();

@@ -89,9 +89,14 @@ public final class Ask extends Activity {
         String a = String.valueOf(i.getAction());
         if (Roles.known(role(i)) || a.equals(KEYS) || a.equals(CERT) || a.equals(RING) || special(i) != null) return true;
         if (a.equals(MORE)) return !kinds(i).isEmpty();
-        // the pages of the app itself
+        // the pages of the app itself; the battery page may also
+        // name a microG package (Morphe asks for microG, not for
+        // itself), and Continue there must land somewhere real
         android.content.pm.PackageParser.Package p = Pm.get().app;
-        if (p == null || !a.equals(STAYS) && (i.getData() == null || !p.packageName.equals(i.getData().getSchemeSpecificPart()))) return false;
+        String target = i.getData() == null ? null : i.getData().getSchemeSpecificPart();
+        if (p == null) return false;
+        if ((a.equals(STAY) || a.equals(STAYS)) && target != null && Gms.spoof(target)) return true;
+        if (!a.equals(STAYS) && (target == null || !p.packageName.equals(target))) return false;
         return a.equals(STAYS) || a.equals(OWN) || a.equals(UNUSED) || a.equals(STAY) && p.requestedPermissions.contains("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS");
     }
 
@@ -242,8 +247,16 @@ public final class Ask extends Activity {
     }
     /** May the app go on in the background? A phone answers with a yes at once if that was said before. */
     private void stay() {
-        if (Prefs.stays(Pm.get().app.packageName)) { setResult(RESULT_OK); finish(); return; }
-        Browse.show(box().setMessage(tr("Let {0} always run in the background?", label())).setPositiveButton(tr("Allow"), (x, w) -> { Prefs.stays(true); setResult(RESULT_OK); finish(); }).setNegativeButton(tr("Don't allow"), (x, w) -> finish()).setOnCancelListener(x -> finish()));
+        // the grant is for the package the intent names, which may
+        // be microG rather than the asking app; microG is never
+        // dozed here, so its grant is already in effect
+        String target = getIntent().getData() == null ? Pm.get().app.packageName : getIntent().getData().getSchemeSpecificPart();
+        if (target == null) target = Pm.get().app.packageName;
+        if (Gms.spoof(target)) { Prefs.stays(target, true); android.util.Log.w("tinydroid", "gms battery grant package=" + target); setResult(RESULT_OK); finish(); return; }
+        if (Prefs.stays(target)) { setResult(RESULT_OK); finish(); return; }
+        String name = target.equals(Pm.get().app.packageName) ? label() : target;
+        final String grant = target;
+        Browse.show(box().setMessage(tr("Let {0} always run in the background?", name)).setPositiveButton(tr("Allow"), (x, w) -> { Prefs.stays(grant, true); setResult(RESULT_OK); finish(); }).setNegativeButton(tr("Don't allow"), (x, w) -> finish()).setOnCancelListener(x -> finish()));
     }
     /** What the app may, to change it: the page of the app in the settings */
     private void own() {
