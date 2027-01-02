@@ -16,7 +16,7 @@ licences are offered, "used under" names the one that Tinydroid makes use of.
   Part 1  Libraries in the program
   Part 2  Parts of the source code of Tinydroid that follow the work of others
   Part 3  The folder "image": parts of Android 11
-  Part 4  Apps in the browser version
+  Part 4  Apps delivered with the program
   Part 5  Where the source code is
   Part 6  Names and trademarks
   Part 7  Texts of the licences
@@ -936,10 +936,19 @@ translit66l.dat and world66l.dat belong to 3.5.
 
 
 ====================================================================================================
-Part 4  Apps in the browser version
+Part 4  Apps delivered with the program
 ====================================================================================================
 
-The packages for Linux and Windows have no apps of others in them. The browser version can have
+microG Services (GmsCore) 0.3.19.252432 and microG Companion 0.3.19.52225,
+https://github.com/microg/GmsCore (release v0.3.19.252432), are inside the program
+(own.zip) and are unpacked unchanged into image/system/app/ on first start, so apps
+whose profile turns microG on can sign in to a Google account with no separate
+install. Copyright the microG Project contributors. Licence: [Apache-2.0]. The
+source code of exactly that version is at the address above. microG is a free
+reimplementation of the Play services interfaces; it contains no proprietary
+Google Play services code, and Google, Android and Play are trademarks of Google LLC.
+
+The browser version can have
 some, as files app-*.pack: apps as F-Droid (https://f-droid.org) publishes them, unchanged. They are
 works of their own next to the program, each under its own licence, often [GPL-3.0]. The script that
 puts the browser version together (tools/web.sh) writes here which ones they are, in which version,

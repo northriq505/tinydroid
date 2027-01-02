@@ -209,6 +209,7 @@ public abstract class Am extends IActivityManager.Stub {
         if (v == null) { v = new Svc(); v.info = s; v.n = n; }
         svcs.put(n, v);
         v.in = Pm.get().apart(s) ? Realm.of(s.processName) : null;
+        Pm.dirs(s.applicationInfo);
         if (v.in == null) Boot.beside(s.applicationInfo);
         v.at().scheduleCreateService(v, s, compat(), PROC_TOP);
         for (Bind b : v.binds) ask(v, b, false);

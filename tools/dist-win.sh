@@ -7,13 +7,13 @@ bash tools/licences.sh "$I" "$(dirname "$O")"; python3 -B tools/mkimage.py --wor
 # a program for this computer with the switches for scripts, which the one for the package does not have
 cargo build --profile quick -p tinydroid
 # what belongs to this very version goes into the program, too (host/src/own.rs)
-rm -rf target/own target/own.zip; mkdir -p target/own/system/framework target/own/system/app; cp target/tinydroid.dex target/own/system/framework/; cp target/home.apk target/own/system/app/; I18N=apex/com.android.i18n/etc/icu; mkdir -p target/own/$I18N; cp java/icu/translit66l.dat target/own/$I18N/
+rm -rf target/own target/own.zip; mkdir -p target/own/system/framework target/own/system/app; cp target/tinydroid.dex target/own/system/framework/; cp target/home.apk target/own/system/app/; bash tools/microg.sh; cp target/microg/com.google.android.gms-252432038.apk target/own/system/app/microg-services.apk; cp target/microg/com.android.vending-85222538.apk target/own/system/app/microg-companion.apk; I18N=apex/com.android.i18n/etc/icu; mkdir -p target/own/$I18N; cp java/icu/translit66l.dat target/own/$I18N/
 # what Check.cmd (tinydroid.exe --check) tries out is a download of its own: two small apps, and who signed the first one. They ask for nearly every permission, and some antivirus programs do not like that
 for a in suite hello; do [ -f target/$a.apk ] && [ -z "$(find tests/$a tests/apk.sh -newer target/$a.apk -type f)" ] || bash tests/apk.sh tests/$a target/$a.apk > /dev/null; done
 C=$T/check/$V; mkdir -p $C; cp target/suite.apk target/hello.apk $C/; cp LICENSE $C/LICENSE.txt
 java -jar ${BT:-${TOOLS:-$HOME/tinydroid-tools}/android-15}/lib/apksigner.jar verify --print-certs target/suite.apk 2> /dev/null | sed -n 's/.*SHA-256 digest: //p' > $C/suite.sig; [ -s $C/suite.sig ]
 rm -f "${O%.zip}-check.zip"; (cd $T && zip -q -9 -r "${O%.zip}-check.zip" check)
-(cd target/own && zip -q -9 -r ../own.zip system/framework/tinydroid.dex system/app/home.apk $I18N/translit66l.dat); export TINYDROID_OWN=$PWD/target/own.zip
+(cd target/own && zip -q -9 -r ../own.zip system/framework/tinydroid.dex system/app/home.apk system/app/microg-services.apk system/app/microg-companion.apk $I18N/translit66l.dat); export TINYDROID_OWN=$PWD/target/own.zip
 # flags in the environment would take the place of those in .cargo/config.toml, and without them the program breaks at the first exception
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS
 # (messages about faults name the file, but not where the libraries lie on the machine that builds)

@@ -3,28 +3,31 @@ package tinydroid;
 import android.content.pm.Signature;
 
 /**
- * microG support (Tahap 7). microG itself is not bundled: Ariq installs
- * GmsCore, its Companion and GSF himself, like any other app, under
- * Google's names or a renamed build's (app.morphe.android.gms,
- * app.revanced.android.gms and their kin); whichever is installed
- * answers for whichever name an app asks for. What
- * Tinydroid adds, only for an app whose profile turns microG on, is what
- * a microG ROM adds: those packages stay visible to the app even when it
- * targets Android 11+ package visibility, and an installed microG
- * presents Google's signing certificate, so apps that verify Play
- * services (YouTube Morphe and the like) accept it. The certificate
- * below is Google's public Android signing certificate (SHA-1
+ * microG support (Tahap 7). Since fix5 the official microG Services
+ * (GmsCore) and Companion are built in: they ride inside the program
+ * (own.zip, tools/microg.sh, Apache-2.0, NOTICE part 4) and are
+ * unpacked into /system/app on first start, so an app whose profile
+ * turns microG on can sign in to a Google account with no separate
+ * install, whichever Google/microG family name it asks for
+ * (com.google.android.gms, app.morphe.android.gms,
+ * app.revanced.android.gms and their gsf/vending kin). A microG the
+ * user installed himself under a renamed package stays untouched
+ * beside it; the built-in one answers first, so the behaviour is the
+ * same on every machine. What Tinydroid adds, only for an app whose
+ * profile turns microG on, is what a microG ROM adds: those packages
+ * stay visible even when the app targets Android 11+ package
+ * visibility, and microG presents Google's signing certificate, so
+ * apps that verify Play services accept it. The certificate below is
+ * Google's public Android signing certificate (SHA-1
  * 38918a453d07199354f8b19af05ec6562ced5788), the same one microG's
- * signature-spoofing support presents; it is a public certificate, not
- * a key, and grants nothing by itself. No proprietary Google Play
- * services code is included anywhere.
+ * signature-spoofing support presents; it is a public certificate,
+ * not a key, and grants nothing by itself. No proprietary Google
+ * Play services code is included anywhere, and Tinydroid never sees
+ * the password: sign-in happens in microG's own page.
  *
- * Honest limit: Tinydroid runs one app at a time, so while another app
- * is in front there is no live GmsCore process to bind to. Package,
- * signature, account-list and cached-token answers come from here and
- * from Accounts; a call that needs microG's own service process (a
- * fresh auth token, GCM registration, fused location) can only be
- * answered while microG itself is the running app.
+ * One app runs at a time, so microG's providers, services and
+ * authenticator run in this process beside the app (Boot.beside,
+ * Am, Accounts), with their data directories made first (Pm.dirs).
  */
 final class Gms {
     static final String GMS = "com.google.android.gms", GSF = "com.google.android.gsf", VENDING = "com.android.vending";
@@ -54,10 +57,20 @@ final class Gms {
     static boolean pkg(String n) { return role(n) != null; }
     /** The profile of the running app asks for microG. */
     static boolean on() { return Prefs.gms(); }
-    /** The installed microG of this role, whichever family it is. */
+    private static final java.util.HashMap<String, String> found = new java.util.HashMap<>();
+    /** The microG of this role, whichever family it is: the built-in
+        official one first (it is in /system/app and ALL names Google's
+        first), else one the user installed under a renamed package.
+        Remembered for this process: Apps.find walks what is installed,
+        and asking it for every bind made Morphe's taps crawl. */
     static String installed(String role) {
-        for (String n : ALL) if (role.equals(role(n)) && Apps.find(n) != null) return n;
-        return null;
+        synchronized (found) {
+            if (found.containsKey(role)) return found.get(role);
+            String r = null;
+            for (String n : ALL) if (role.equals(role(n))) { Apps.App a = Apps.find(n); if (a != null) { r = n; android.util.Log.w("tinydroid", "gms " + role + " present package=" + n + " version=" + a.version + (a.system ? " built-in" : " installed")); break; } }
+            found.put(role, r);
+            return r;
+        }
     }
     /** microG itself is really installed, under any of its names. */
     static boolean installed() { return installed("gms") != null; }
@@ -72,12 +85,9 @@ final class Gms {
         Yes whenever the profile turns microG on: Tinydroid carries a
         built-in GMS compatibility layer, so the packages, providers
         and service binds answer with no microG APK installed at all.
-        When a real microG is installed it stands behind the answers
-        instead (its code, its account flow); the built-in layer is
-        the fallback that makes signed-out use and availability
-        checks pass with zero install. Google sign-in and fresh auth
-        tokens still need a real microG: Tinydroid does not collect
-        Google passwords. */
+        The built-in microG stands behind the answers (its code, its
+        account flow); the stub layer is only the fallback for a role
+        or class the built-in build does not have. */
     static boolean spoof(String n) { return on() && pkg(n); }
     /** Is this authority one of microG's (gsf.gservices, gms.chimera,
         and their kin), under any family name? Returns the package the

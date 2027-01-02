@@ -111,8 +111,27 @@ public abstract class Accounts extends IAccountManager.Stub {
         if (auths != null && !auths.isEmpty()) return auths;
         TreeMap<String, Auth> m = new TreeMap<>();
         PackageManager pm = ((Context) Boot.thread.getSystemContext()).getPackageManager();
-        for (ResolveInfo r : Pm.get().services(new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT), null, PackageManager.GET_META_DATA)) {
-            ServiceInfo s = r.serviceInfo;
+        java.util.ArrayList<ServiceInfo> found = new java.util.ArrayList<>();
+        for (ResolveInfo r : Pm.get().services(new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT), null, PackageManager.GET_META_DATA)) found.add(r.serviceInfo);
+        // microG's authenticator (built-in since fix5, or one the user
+        // installed renamed): it is not a service of the running app,
+        // so the query above never sees it while another app asks.
+        // Without it addAccount/getAuthToken ended in bind failure and
+        // no Google sign-in page ever opened.
+        if (Gms.on()) for (String pkg : Gms.ALL) {
+            if (!"gms".equals(Gms.role(pkg))) continue;
+            PackageParser.Package gp = Pm.get().pkg(pkg);
+            if (gp == null) continue;
+            for (PackageParser.Service x : gp.services) for (IntentFilter f : x.intents) if (f.hasAction(AccountManager.ACTION_AUTHENTICATOR_INTENT)) {
+                ServiceInfo si = PackageParser.generateServiceInfo(x, PackageManager.GET_META_DATA | 0x200, Pm.get().st, 0);
+                si.packageName = pkg; si.processName = pkg;
+                si.applicationInfo = Pm.get().getApplicationInfo(pkg, 0, 0);
+                boolean dup = false;
+                for (ServiceInfo o : found) dup |= o.packageName.equals(si.packageName) && o.name.equals(si.name);
+                if (!dup) found.add(si);
+            }
+        }
+        for (ServiceInfo s : found) {
             try (XmlResourceParser p = s.loadXmlMetaData(pm, AccountManager.AUTHENTICATOR_META_DATA_NAME)) {
                 if (p == null) continue;
                 int t;
@@ -126,7 +145,7 @@ public abstract class Accounts extends IAccountManager.Stub {
                 x.d = new AuthenticatorDescription(type, s.packageName, a.getResourceId(R.styleable.AccountAuthenticator_label, 0), a.getResourceId(R.styleable.AccountAuthenticator_icon, 0), a.getResourceId(R.styleable.AccountAuthenticator_smallIcon, 0),
                     a.getResourceId(R.styleable.AccountAuthenticator_accountPreferences, 0), a.getBoolean(R.styleable.AccountAuthenticator_customTokens, false));
                 a.recycle();
-                m.put(type, x);
+                if (!m.containsKey(type)) m.put(type, x);
             } catch (Exception e) { Log.w("tinydroid", "accounts of " + s.name + ": " + e); }
         }
         return auths = m;
@@ -279,6 +298,11 @@ public abstract class Accounts extends IAccountManager.Stub {
         Talk(IAccountManagerResponse to, String type, boolean page, Ask ask, Seen seen) {
             this.to = to; this.page = page; this.ask = ask; this.seen = seen;
             Auth a = auths().get(type);
+            // an app of one microG family asks under its own account
+            // type (app.morphe) while the built-in microG answers as
+            // com.google: same authenticator, renamed type
+            if (a == null && Gms.on() && Gms.accountType(type)) a = auths().get("com.google");
+            if (a == null && Gms.on() && Gms.accountType(type)) for (String t : Gms.ACCOUNT_TYPES) { a = auths().get(t); if (a != null) break; }
             if (a == null || Am.get().bindIsolatedService(Am.get().app, null, new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT).setComponent(new ComponentName(a.s.packageName, a.s.name)), null, this, Context.BIND_AUTO_CREATE, null, me(), 0) == 0)
                 bad(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "bind failure");
         }
@@ -304,7 +328,10 @@ public abstract class Accounts extends IAccountManager.Stub {
         // cached one above is what can be answered while another app runs
         String t = had == null || custom ? null : had.tokens.get(kind);
         if (t != null) { Bundle b = new Bundle(); b.putString(AccountManager.KEY_AUTHTOKEN, t); b.putString(AccountManager.KEY_ACCOUNT_NAME, a.name); b.putString(AccountManager.KEY_ACCOUNT_TYPE, a.type); r.onResult(b); return; }
-        new Talk(r, a.type, page, (s, k) -> s.getAuthToken(k, a, kind, caller(o)), b -> {
+        Account ask = a;
+        if (Gms.on() && Gms.accountType(a.type) && !auths().containsKey(a.type)) ask = new Account(a.name, "com.google");
+        final Account asked = ask;
+        new Talk(r, a.type, page, (s, k) -> s.getAuthToken(k, asked, kind, caller(o)), b -> {
             String n = b.getString(AccountManager.KEY_AUTHTOKEN);
             if (n == null) return b;
             String name = b.getString(AccountManager.KEY_ACCOUNT_NAME), type = b.getString(AccountManager.KEY_ACCOUNT_TYPE);
@@ -316,24 +343,22 @@ public abstract class Accounts extends IAccountManager.Stub {
     public void getAuthTokenLabel(IAccountManagerResponse r, String type, String kind) { new Talk(r, type, false, (s, k) -> s.getAuthTokenLabel(k, kind), null); }
     public void addAccount(IAccountManagerResponse r, String type, String kind, String[] want, boolean page, Bundle o) throws RemoteException {
         if (type == null) throw new IllegalArgumentException("accountType is null");
-        if (Gms.accountType(type) && Gms.on() && Gms.installed() && !Gms.pkg(me())) {
-            // sign-in happens in microG itself, under whichever name it
-            // is installed: hand the app an intent that opens it, where
-            // Ariq adds the account; it is then visible here through
-            // seen() above
-            String gms = Gms.installed("gms");
-            Apps.App g = Apps.find(gms);
-            Bundle b = new Bundle();
-            b.putParcelable(AccountManager.KEY_INTENT, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(gms, g.main)));
-            r.onResult(b);
-            return;
-        }
         if (Gms.accountType(type) && Gms.on() && !Gms.pkg(me())) {
-            // no microG installed: signed-out use works through the
-            // built-in layer, but adding a Google account is real
-            // microG's work; say so instead of a bind failure
-            android.util.Log.w("tinydroid", "gms addAccount type=" + type + " needs an installed microG");
-            r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not installed");
+            // sign-in happens in microG itself (built-in since fix5, so
+            // no separate install): its authenticator answers with the
+            // login page as KEY_INTENT, the user types the password
+            // there, and the account is then visible here through
+            // seen() above, under whichever family name the app asks.
+            // The authenticator knows its own account type; an app of
+            // another family is renamed to it for this call.
+            String gms = Gms.installed("gms");
+            android.util.Log.w("tinydroid", "gms addAccount type=" + type + " package=" + gms);
+            if (gms == null) {
+                r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not present");
+                return;
+            }
+            String authType = "com.google.android.gms".equals(gms) ? "com.google" : "app.morphe.android.gms".equals(gms) ? "app.morphe" : "app.revanced.android.gms".equals(gms) ? "app.revanced" : type;
+            new Talk(r, type, page, (s, k) -> s.addAccount(k, authType, kind, want, caller(o)), null);
             return;
         }
         new Talk(r, type, page, (s, k) -> s.addAccount(k, type, kind, want, caller(o)), null);
