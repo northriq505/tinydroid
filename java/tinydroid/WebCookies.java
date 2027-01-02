@@ -174,7 +174,14 @@ public abstract class WebCookies extends CookieManager {
     public boolean hasCookies() { return !all().isEmpty(); }
     public boolean hasCookies(boolean incognito) { return hasCookies(); }
     public void flush() { keep(); }
-    public void setAcceptCookie(boolean a) { accept = a; }
+    public void setAcceptCookie(boolean a) { if (accept != a) { accept = a; android.util.Log.w("tinydroid", "web cookies accept=" + a); for (int i = 0; i < WebEngine.pages.size(); i++) WebEngine.pages.valueAt(i).cookies(); } }
     public boolean acceptCookie() { return accept; }
-    public boolean acceptThirdPartyCookies(WebView w) { return true; }
+    /** What an app chose for one view; nobody choosing means yes here, as it always has. */
+    private final WeakHashMap<WebView, Boolean> third = new WeakHashMap<>();
+    public void setAcceptThirdPartyCookies(WebView w, boolean a) {
+        synchronized (third) { third.put(w, a); }
+        android.util.Log.w("tinydroid", "web cookies third-party=" + a);
+        for (int i = 0; i < WebEngine.pages.size(); i++) { WebPage p = WebEngine.pages.valueAt(i); if (p.v == w) p.cookies(); }
+    }
+    public boolean acceptThirdPartyCookies(WebView w) { synchronized (third) { Boolean b = third.get(w); return b == null || b; } }
 }

@@ -126,6 +126,16 @@ public class WebTest extends Activity {
             tap("user"); js("user.value='';told='';for(let n of ['start','update','end'])user.addEventListener('composition'+n,e=>told+=n[0]);1"); half(true, "\u306b", "\u306b\u307b"); soon("user.value", "\"\u306b\u307b\""); half(false, "\u65e5\u672c"); soon("user.value+told.replace(/u+/g,'u')", "\"\u65e5\u672csue\""); js("user.value='budi';1"); tap("send"); until("started"); until("finished"); eq(js("document.getElementById('h').textContent"), "\"Hello budi, password of 6 letters\"");
             is(CookieManager.getInstance().getCookie(base).contains("signin=ya"), "cookie"); eq(js("document.getElementById('c').textContent"), "\"session=abc123\"");
         });
+        test("xhr post and settings", () -> {
+            // a sign-in request from the page itself: its body must reach the server whole
+            js("window.xhr='';fetch('/signin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'user=ani&password=abc'}).then(r=>r.text()).then(t=>xhr=t).catch(e=>xhr='failed '+e);1");
+            soon("xhr.includes('Hello ani, password of 3 letters')", "true");
+            ui(() -> { w.getSettings().setNeedInitialFocus(false); w.getSettings().setDomStorageEnabled(true); w.getSettings().setSupportMultipleWindows(false); w.getSettings().setJavaScriptCanOpenWindowsAutomatically(false); CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); });
+            eq(get(() -> w.getSettings().getNeedInitialFocus()), false);
+            eq(get(() -> w.getSettings().getDomStorageEnabled()), true);
+            eq(get(() -> CookieManager.getInstance().acceptThirdPartyCookies(w)), true);
+            eq(get(() -> CookieManager.getInstance().acceptCookie()), true);
+        });
         test("back", () -> { eq(get(() -> w.canGoBack()), true); ui(() -> w.goBack()); eq(until("finished").startsWith("finished " + base + "/ "), true); eq(js("document.title"), "\"Signin\""); eq(get(() -> w.canGoForward()), true); eq(get(() -> w.copyBackForwardList().getSize()) >= 3, true); });
         test("leave", () -> { js("document.getElementById('app').click()"); eq(until("override"), "override " + base + "/signout true false"); eq(until("override"), "override app123://authorize?code=42 true true"); eq(js("document.title"), "\"Signin\""); });
         test("redirect", () -> { ui(() -> w.loadUrl(base + "/moved")); eq(until("override"), "override " + base + "/two true true"); String f = until("finished"); is(f.contains("via=1"), f); });

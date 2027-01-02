@@ -115,6 +115,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         + "if(globalThis.navigation)navigation.addEventListener('navigate',e=>{const u=e.destination.url;if(e.cancelable&&!/^(https?|file|data|about|blob|javascript|filesystem|chrome-error|chrome|edge):/i.test(u)){e.preventDefault();say('x'+(e.userInitiated?1:0)+(window===top?1:0)+u)}});"
         // without a doctype the body is as high as the window at least: what counts is what lies in it
         + "const inner=(e,b)=>{const r=document.createRange(),c=getComputedStyle(b);r.selectNodeContents(b);return Math.max(0,r.getBoundingClientRect().bottom-e.getBoundingClientRect().top)+(parseFloat(c.paddingBottom)||0)+(parseFloat(c.marginBottom)||0)};"
+        + "addEventListener('submit',e=>{try{const f=e.target,a=new URL(f.action||location.href,location.href);say('u'+(f.method||'get')+' '+a.origin+a.pathname)}catch(x){}},true);"
         + "if(window!==top)return;const title=()=>{const n=document.title;if(n!==t){t=n;say('t'+n)}},size=()=>{const e=document.documentElement,b=document.body,n=e?Math.ceil(document.compatMode=='BackCompat'&&b?inner(e,b):Math.max(b?b.scrollHeight:0,e.getBoundingClientRect().height)):0;if(n!=h){h=n;say('h'+n+' '+(e?e.scrollHeight:0))}};"
         + "let due=0;addEventListener('scroll',()=>{if(!due){due=1;requestAnimationFrame(()=>{due=0;const n=Math.round(scrollX)+' '+Math.round(scrollY);if(n!=y){y=n;say('s'+n)}})}},{capture:true,passive:true});"
         + "addEventListener('DOMContentLoaded',()=>{title();size();new MutationObserver(title).observe(document.head||document.documentElement,{childList:true,subtree:true,characterData:true});new ResizeObserver(size).observe(document.documentElement)});"
@@ -125,7 +126,11 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         boolean all = overrides(c, WebViewClient.class, "shouldInterceptRequest");
         if (WebEngine.fresh) { WebEngine.fresh = false; WebCookies.get().give(n); }
         say("Page.enable", null, null);
-        if (WebEngine.LOUD) for (String s : new String[] { "Network", "Log" }) say(s + ".enable", null, null);
+        say("Network.enable", null, null);
+        say("Log.enable", null, null);
+        // certificate errors are asked about, never waved through: the app decides, and nobody deciding means cancel
+        say("Security.enable", null, null);
+        say("Security.setOverrideCertificateErrors", o("override", true), null);
         // without this the engine forgets with the next page what a page may call (addBinding), and nobody hears of its title, its height and its fields
         say("Runtime.enable", null, null);
         size();
@@ -134,6 +139,8 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         say("Emulation.setTouchEmulationEnabled", o("enabled", true, "maxTouchPoints", 5), null);
         if (WebEngine.own) say("Emulation.setEmitTouchEventsForMouse", o("enabled", true, "configuration", "mobile"), null);
         agent();
+        settings();
+        cookies();
         if (!s.js) say("Emulation.setScriptExecutionDisabled", o("value", true), null);
         say("Runtime.addBinding", o("name", "tinydroid_say", "executionContextName", "tinydroid"), null);
         say("Page.addScriptToEvaluateOnNewDocument", o("source", WATCH, "worldName", "tinydroid"), null);
@@ -318,6 +325,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
                 Load g = given.get(u);
                 url = g != null ? g.url : u;
                 loading = true;
+                Log.w("tinydroid", "web navigation " + where(url));
                 if (glue != null) glue.gone();
                 field(null);
                 // a new page says nothing as long as it is at its top
@@ -340,7 +348,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
                 fresh(() -> { if (c != null) c.doUpdateVisitedHistory(v, url, false); });
                 break;
             case "Page.domContentEventFired": { String u = url; if (loading) soon(() -> { progress(80); if (c != null) c.onPageCommitVisible(v, u); }); break; }
-            case "Page.loadEventFired": if (!sick) finished(); break;
+            case "Page.loadEventFired": Log.w("tinydroid", "web loaded " + where(url)); if (!sick) finished(); break;
             case "Page.frameStoppedLoading": if (a.optString("frameId").equals(frame)) finished(); break;
             case "Page.frameRequestedNavigation": {
                 String u = a.getString("url");
@@ -355,6 +363,11 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             case "Page.fileChooserOpened": choose(a); break;
             case "Runtime.bindingCalled": if (a.getString("name").equals("tinydroid_say")) told(a.getString("payload")); else if (glue != null && a.getString("name").equals(glue.word)) glue.heard(a.getString("payload"), a.getInt("executionContextId")); break;
             case "Runtime.consoleAPICalled": console(a); break;
+            case "Network.requestWillBeSent": net(a, "request"); break;
+            case "Network.responseReceived": net(a, "response"); break;
+            case "Network.loadingFailed": net(a, "failed"); break;
+            case "Log.entryAdded": { JSONObject e = a.optJSONObject("entry"); if (e != null && (e.optString("level").equals("error") || e.optString("level").equals("warning"))) Log.w("tinydroid", "web log " + e.optString("level") + " " + e.optString("source") + " " + clean(e.optString("text")) + " " + where(e.optString("url"))); break; }
+            case "Security.certificateError": ssl(a); break;
             case "Inspector.targetCrashed": Log.w("tinydroid", "web: the process of the page has ended"); broken = true; v.invalidate(); break;
         }
     }
@@ -382,6 +395,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         String r = t.substring(1);
         switch (t.charAt(0)) {
             case 'f': field(r.isEmpty() ? null : r); break;
+            case 'u': Log.w("tinydroid", "web form submit " + r); break;
             case 'x': { String u = r.substring(2); if (u.equals(sent) && SystemClock.uptimeMillis() < when + 1000) break; sent = u; when = SystemClock.uptimeMillis(); ask(u, r.charAt(1) == '1', false, r.charAt(0) == '1', null, "GET", null); break; }
             case 't': if (sick || r.equals(title)) break; title = r.isEmpty() ? url : r; if (!r.isEmpty()) soon(() -> { if (cc != null) cc.onReceivedTitle(v, r); }); break;
             case 'h': { int i = r.indexOf(' '); tall = Integer.parseInt(r.substring(0, i)); all = Integer.parseInt(r.substring(i + 1)); ViewGroup.LayoutParams l = v.getLayoutParams(); if ((free || l != null && l.height == -2) && !runs()) v.requestLayout(); break; }
@@ -431,7 +445,20 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     }
     private static Map<String, String> heads(JSONObject q) { HashMap<String, String> r = new HashMap<>(); JSONObject h = q.optJSONObject("headers"); if (h != null) for (Iterator<String> i = h.keys(); i.hasNext(); ) { String k = i.next(); r.put(k, h.optString(k)); } return r; }
     private static String head(JSONArray h, String n) { for (int i = 0; h != null && i < h.length(); i++) { JSONObject x = h.optJSONObject(i); if (x.optString("name").equalsIgnoreCase(n)) return x.optString("value"); } return null; }
-    private void on(String id) { say("Fetch.continueRequest", o("requestId", id), null); }
+    /** Let it go. A body the page sent goes with it: continuing without one silently empties a form or a sign-in request. */
+    private void on(String id) { on(id, null); }
+    private void on(String id, JSONObject q) {
+        String body = null;
+        if (q != null) {
+            JSONArray parts = q.optJSONArray("postDataEntries");
+            if (parts != null && parts.length() > 0) {
+                java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+                for (int i = 0; i < parts.length(); i++) { String x = parts.optJSONObject(i) == null ? null : parts.optJSONObject(i).optString("bytes", null); if (x != null) { byte[] d = Base64.decode(x, 0); all.write(d, 0, d.length); } }
+                if (all.size() > 0) body = Base64.encodeToString(all.toByteArray(), Base64.NO_WRAP);
+            } else if (q.has("postData")) body = Base64.encodeToString(q.optString("postData").getBytes(java.nio.charset.StandardCharsets.UTF_8), Base64.NO_WRAP);
+        }
+        say("Fetch.continueRequest", o("requestId", id, "postData", body), null);
+    }
     private void fail(String id, String why) { say("Fetch.failRequest", o("requestId", id, "errorReason", why), null); }
     /** Something is about to be fetched, or its answer has begun to come. */
     private void paused(JSONObject a) throws JSONException {
@@ -439,6 +466,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         JSONObject q = a.getJSONObject("request");
         String u = q.getString("url"), m = q.optString("method", "GET");
         boolean doc = a.optString("resourceType").equals("Document"), main = doc && a.optString("frameId").equals(frame);
+        if (main) Log.w("tinydroid", "web fetch " + m + " " + where(u) + (a.has("responseStatusCode") ? " status=" + a.optInt("responseStatusCode") : a.has("responseErrorReason") ? " error=" + a.optString("responseErrorReason") : " request"));
         if (a.has("responseStatusCode") || a.has("responseErrorReason")) { answered(a, id, u, m, doc, main); return; }
         Load w = main && ours ? mine : null;
         boolean red = a.has("redirectedRequestId");
@@ -449,7 +477,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         if (u.startsWith("file:")) { file(id, u); return; }
         if (every && !(main && w == null && !ours)) { through(id, u, m, main, red, q, w); return; }
         if (main && !m.equals("POST") && (!ours || red)) {
-            ask(u, true, red, true, heads(q), m, r -> { if (r) { ours = false; fail(id, "Aborted"); } else if (every) try { through(id, u, m, true, red, q, null); } catch (JSONException e) { on(id); } else on(id); });
+            ask(u, true, red, true, heads(q), m, r -> { if (r) { ours = false; fail(id, "Aborted"); } else if (every) try { through(id, u, m, true, red, q, null); } catch (JSONException e) { on(id, q); } else on(id, q); });
             return;
         }
         send(id, q, w);
@@ -457,7 +485,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     private static boolean same(String a, String b) { return b != null && (a.equals(b + "/") || Uri.parse(a).normalizeScheme().equals(Uri.parse(b).normalizeScheme())); }
     /** Let it go, with what the app has given along. */
     private void send(String id, JSONObject q, Load w) {
-        if (w == null || w.post == null && w.head == null) { mine = null; on(id); return; }
+        if (w == null || w.post == null && w.head == null) { mine = null; on(id, q); return; }
         mine = null;
         Map<String, String> h = heads(q);
         if (w.head != null) for (Map.Entry<String, String> e : w.head.entrySet()) { h.keySet().removeIf(k -> k.equalsIgnoreCase(e.getKey())); h.put(e.getKey(), e.getValue()); }
@@ -505,7 +533,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     private void answered(JSONObject a, String id, String u, String m, boolean doc, boolean main) throws JSONException {
         int k = a.optInt("responseStatusCode");
         JSONArray h = a.optJSONArray("responseHeaders");
-        if (k == 0 || !doc) { on(id); return; }
+        if (k == 0 || !doc) { say("Fetch.continueResponse", o("requestId", id), null); return; }
         String to = k >= 300 && k < 400 ? head(h, "location") : null;
         // sent on to an app: that is how a sign-in ends that began in one
         if (to != null && foreign(to)) { ours = false; fail(id, "Aborted"); ask(to, main, true, true, null, "GET", null); return; }
@@ -524,11 +552,13 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             String phrase = a.optString("responseStatusText");
             c.onReceivedHttpError(v, new Ask(u, main, false, false, m, null), new WebResourceResponse(t.isEmpty() ? "text/html" : t, "utf-8", k, phrase.isEmpty() ? "Error" : phrase, r, new ByteArrayInputStream(new byte[0])));
         }
-        on(id);
+        say("Fetch.continueResponse", o("requestId", id), null);
     }
     /** The page wants another window. Without one it goes on in this one. */
     private void opened(String u, boolean hand) {
         if (u == null || u.isEmpty() || u.equals("about:blank") && !s.many) return;
+        if (!hand && !s.getJavaScriptCanOpenWindowsAutomatically()) { Log.w("tinydroid", "web window blocked " + where(u)); return; }
+        Log.w("tinydroid", "web window " + where(u) + " gesture=" + hand + " many=" + s.many);
         if (s.many && cc != null) {
             WebView.WebViewTransport t = v.new WebViewTransport();
             Message m = Message.obtain(new Handler(Boot.looper, x -> { WebView w = ((WebView.WebViewTransport) x.obj).getWebView(); if (w != null) w.loadUrl(u); return true; }), 0, t);
@@ -624,8 +654,54 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         }
         if (!done) new JsDialogHelper(r, t, d, m, u).showDialog(v.getContext());
     }
+    /** A place in the log: scheme, host and path, never the query (sign-in addresses carry secrets there). */
+    static String where(String u) {
+        if (u == null || u.isEmpty()) return "-";
+        int q = u.indexOf('?'), h = u.indexOf('#');
+        int cut = q < 0 ? h : h < 0 ? q : Math.min(q, h);
+        String x = cut < 0 ? u : u.substring(0, cut);
+        return x.length() > 160 ? x.substring(0, 160) : x;
+    }
+    /** A line from a page, safe to log: no addresses of people, no long tokens, nothing long. */
+    static String clean(String t) {
+        if (t == null) return "";
+        t = t.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", "<mail>").replaceAll("[A-Za-z0-9_-]{24,}", "<token>").replaceAll("[\r\n]+", " ");
+        return t.length() > 200 ? t.substring(0, 200) : t;
+    }
+    /** What the page fetched, for the log: method or status, host and path, kind. Bodies and queries never. */
+    private void net(JSONObject a, String what) {
+        String type = a.optString("type");
+        if (type.equals("Image") || type.equals("Font") || type.equals("Stylesheet") || type.equals("Media")) return;
+        if (what.equals("request")) { JSONObject q = a.optJSONObject("request"); if (q != null) Log.w("tinydroid", "web net " + q.optString("method") + " " + where(q.optString("url")) + " " + type); }
+        else if (what.equals("response")) { JSONObject r = a.optJSONObject("response"); if (r != null) Log.w("tinydroid", "web net " + r.optInt("status") + " " + where(r.optString("url")) + " " + type); }
+        else Log.w("tinydroid", "web net failed " + a.optString("errorText") + " " + type + " " + where(url));
+    }
+    /** A certificate the engine does not trust. The app is asked as on a phone; no answer of its own means cancel. */
+    private void ssl(JSONObject a) {
+        int id = a.optInt("eventId");
+        String u = a.optString("requestURL"), kind = a.optString("errorType");
+        Log.w("tinydroid", "web ssl " + kind + " " + where(u));
+        android.webkit.SslErrorHandler handler = new android.webkit.SslErrorHandler() {
+            private boolean done;
+            public void proceed() { if (!done) { done = true; say("Security.handleCertificateError", o("eventId", id, "action", "continue"), null); } }
+            public void cancel() { if (!done) { done = true; say("Security.handleCertificateError", o("eventId", id, "action", "cancel"), null); } }
+        };
+        if (c != null && overrides(c, WebViewClient.class, "onReceivedSslError")) c.onReceivedSslError(v, handler, new android.net.http.SslError(android.net.http.SslError.SSL_UNTRUSTED, (android.net.http.SslCertificate) null, u));
+        else handler.cancel();
+    }
+    /** What the app chose, said once per change so a stuck page can be judged: the engine keeps storage of its own, so dom/database are recorded here and honoured by the settings the app hears back. */
+    private String saidSettings;
+    void settings() {
+        String x = "web settings js=" + s.js + " dom=" + s.getDomStorageEnabled() + " database=" + s.getDatabaseEnabled() + " many=" + s.many + " open=" + s.getJavaScriptCanOpenWindowsAutomatically() + " mixed=" + s.getMixedContentMode() + " form=" + s.getSaveFormData() + " files=" + s.files + " wide=" + s.getUseWideViewPort();
+        if (!x.equals(saidSettings)) { saidSettings = x; Log.w("tinydroid", x); }
+    }
+    /** Cookies as the app chose: third-party ones are restricted in the engine only when the app said no. */
+    void cookies() {
+        boolean ok = WebCookies.get().acceptCookie() && WebCookies.get().acceptThirdPartyCookies(v);
+        Log.w("tinydroid", "web cookies accept=" + WebCookies.get().acceptCookie() + " third-party=" + WebCookies.get().acceptThirdPartyCookies(v));
+        if (ready) say("Network.setCookieControls", o("enableThirdPartyCookieRestriction", !ok, "disableThirdPartyCookieMetadata", false, "disableThirdPartyCookieHeuristics", false), null);
+    }
     private void console(JSONObject a) {
-        if (cc == null) return;
         StringBuilder b = new StringBuilder();
         JSONArray l = a.optJSONArray("args");
         for (int i = 0; l != null && i < l.length(); i++) { JSONObject x = l.optJSONObject(i); if (i > 0) b.append(' '); b.append(x.has("value") ? String.valueOf(x.opt("value")) : x.optString("description", x.optString("type"))); }
@@ -634,7 +710,8 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         String src = url; int line = 0;
         JSONObject st = a.optJSONObject("stackTrace"); JSONArray f = st == null ? null : st.optJSONArray("callFrames");
         if (f != null && f.length() > 0) { src = f.optJSONObject(0).optString("url", src); line = f.optJSONObject(0).optInt("lineNumber") + 1; }
-        cc.onConsoleMessage(new ConsoleMessage(b.toString(), src, line, k));
+        if (k == ConsoleMessage.MessageLevel.ERROR || k == ConsoleMessage.MessageLevel.WARNING) Log.w("tinydroid", "web console " + k + " " + clean(b.toString()) + " " + where(src));
+        if (cc != null) cc.onConsoleMessage(new ConsoleMessage(b.toString(), src, line, k));
     }
     /** The page wants a file. What the app gives is copied to where the engine can read it. */
     private void choose(JSONObject a) {
