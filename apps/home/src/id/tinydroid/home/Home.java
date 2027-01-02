@@ -4,11 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.graphics.*;
 import android.graphics.drawable.*;
-import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
 import android.os.*;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -18,13 +15,14 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.util.*;
 import tinydroid.Apps;
+import tinydroid.Prefs;
 import tinydroid.Recents;
 import tinydroid.Stats;
 import tinydroid.Sys;
 
 import static tinydroid.Sys.tr;
 
-/** The home screen: a status bar, a clock, what the whole system costs, the apps, a dock and Back/Home/Recents (Tahap 5). */
+/** The home screen: a clock, what the whole system costs, the apps, a dock and Back/Home/Recents (Tahap 5). The status bar over it is the compositor's, as over every app. */
 public class Home extends Activity {
     static final int LIMIT = 50;
     final Handler h = new Handler(Looper.getMainLooper());
@@ -35,7 +33,7 @@ public class Home extends Activity {
     int waiting, seen;
     String query = "";
     Grid grid;
-    TextView clock, date, used, statusClock, statusRight, clearSearch;
+    TextView clock, date, used, clearSearch;
     EditText search;
     LinearLayout dock;
     Gauge gauge;
@@ -49,17 +47,7 @@ public class Home extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(new Clouds(getResources().getDisplayMetrics().density));
-        // the status bar of the home screen, below the one the compositor draws over every app
-        LinearLayout status = new LinearLayout(this);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setPadding(dp(18), 0, dp(18), 0);
-        statusClock = text(14, Color.WHITE, "sans-serif-medium");
-        statusRight = text(13, 0xffdbe8ff, "sans-serif");
-        status.addView(statusClock);
-        status.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        status.addView(statusRight);
-        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(-1, dp(28)); stp.topMargin = dp(24);
-        root.addView(status, stp);
+        // no status row of its own: the compositor draws the one status bar (clock, Wi-Fi, battery) over every app, this one too
         // a device that lies has the clock beside the apps and not above them
         boolean lies = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout body = new LinearLayout(this);
@@ -127,7 +115,8 @@ public class Home extends Activity {
         grid = new Grid(this);
         sheet.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         body.addView(sheet, lies ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, 0, 1); bp.topMargin = dp(24);
+        root.addView(body, bp);
         // the dock: Files, Settings, Open APK, and the app that was opened last
         dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
@@ -140,7 +129,7 @@ public class Home extends Activity {
         nav.addView(new NavBtn(0), new LinearLayout.LayoutParams(0, -1, 1));
         nav.addView(new NavBtn(1), new LinearLayout.LayoutParams(0, -1, 1));
         nav.addView(new NavBtn(2), new LinearLayout.LayoutParams(0, -1, 1));
-        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(48)));
+        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(Prefs.navSize())));
         setContentView(root);
         reload();
     }
@@ -159,7 +148,7 @@ public class Home extends Activity {
             });
         }
         @Override protected void onDraw(Canvas c) {
-            float x = getWidth() / 2f, y = getHeight() / 2f, k = dp(9);
+            float x = getWidth() / 2f, y = getHeight() / 2f, k = Math.min(dp(11), Math.max(dp(6), getHeight() / 4f));
             p.setColor(Color.WHITE);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(dp(1.8f));
@@ -176,20 +165,8 @@ public class Home extends Activity {
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); h.removeCallbacks(meter); h.removeCallbacks(stats); }
     @Override public void onBackPressed() { if (!query.isEmpty()) search.setText(""); }
 
-    /** The small clock, the Wi-Fi and the battery of the computer, as the device is told them. */
-    void status() {
-        String t = android.text.format.DateFormat.getTimeFormat(this).format(new Date()).replaceAll("[^\\p{Nd}:.]+", "");
-        statusClock.setText(t);
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
-        boolean wifi = ni != null && ni.isConnected();
-        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        int level = b == null ? 80 : b.getIntExtra("level", 80), st = b == null ? 3 : b.getIntExtra("status", 3), plugged = b == null ? 0 : b.getIntExtra("plugged", 0);
-        statusRight.setText((wifi ? tr("Wi-Fi") : tr("No Wi-Fi")) + "    " + level + "%" + (st == 2 ? " " + tr("charging") : plugged != 0 ? " " + tr("plugged in") : ""));
-    }
     final Runnable tick = new Runnable() { public void run() {
         Date d = new Date();
-        status();
         // without the part of the day, which is plain to see
         clock.setText(android.text.format.DateFormat.getTimeFormat(Home.this).format(d).replaceAll("[^\\p{Nd}:.]+", ""));
         Locale l = getResources().getConfiguration().getLocales().get(0);
@@ -197,7 +174,6 @@ public class Home extends Activity {
         h.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000 + 20);
     } };
     final Runnable meter = new Runnable() { int last = -1; public void run() {
-        status();
         if (seen != Apps.turn && waiting == 0) reload();
         long[] m = Sys.memory();
         int mb = Math.round((m[1] != 0 ? m[1] : m[0]) / 1024f);

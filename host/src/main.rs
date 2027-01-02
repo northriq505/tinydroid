@@ -594,7 +594,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
             { let mut s = sound.borrow_mut(); s.on = w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
             let now = std::time::Instant::now();
-            if now >= power_next { power_next = now + std::time::Duration::from_secs(30); let p = power().unwrap_or_default(); if told_power.as_deref() != Some(&p) { told_power = Some(p.clone()); m.tell("Ltinydroid/Prefs;", "battery(Ljava/lang/String;)V", &p); } }
+            if now >= power_next { power_next = now + std::time::Duration::from_secs(1); let p = power().unwrap_or_default(); if told_power.as_deref() != Some(&p) { told_power = Some(p.clone()); m.tell("Ltinydroid/Prefs;", "battery(Ljava/lang/String;)V", &p); } }
             if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
@@ -978,7 +978,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     use os::window::{self as w, Ask};
     sound.borrow_mut().on = true;
     let mut next = std::time::Instant::now();
-    // what the device was last told about the battery of this computer, and when to look again
+    // what the device was last told about the battery of this computer, and when to look again: every second, so the status bar and apps follow it as it changes, and only a change is told
     let mut told_power: Option<String> = None;
     let mut power_next = std::time::Instant::now();
     // the graphics card has drawn this game, 1 while the device stood, 2 while it lay; and for so many seconds it has had too few pixels for its window
@@ -1093,7 +1093,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
             behind = if late * 2 > seen && seen < 56 { behind + 1 } else { behind.saturating_sub((seen > 0) as u32) };
             if behind == 30 && !heavy && x.min(y) > w::fit().0 { heavy = true; m.tell("Ltinydroid/Prefs;", "heavy(Ljava/lang/String;)V", &format!("{}{}", x.min(y), if os::battery().is_some() { " battery" } else { "" })); }
         }
-        if now >= power_next { power_next = now + std::time::Duration::from_secs(30); let p = power().unwrap_or_default(); if told_power.as_deref() != Some(&p) { told_power = Some(p.clone()); m.tell("Ltinydroid/Prefs;", "battery(Ljava/lang/String;)V", &p); } }
+        if now >= power_next { power_next = now + std::time::Duration::from_secs(1); let p = power().unwrap_or_default(); if told_power.as_deref() != Some(&p) { told_power = Some(p.clone()); m.tell("Ltinydroid/Prefs;", "battery(Ljava/lang/String;)V", &p); } }
         if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w::title(&format!("Tinydroid{}{}{}, {} MB RAM{}", if w::cam_on() { format!(", {}", tr!("camera on")) } else { String::new() }, if w::mic_on() { format!(", {}", tr!("microphone on")) } else { String::new() }, if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); }
         // messages wake this loop up, sockets do not: look often while somebody is connected
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });

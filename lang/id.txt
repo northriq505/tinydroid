@@ -961,6 +961,12 @@ Mode game mati
 Rotate screen
 Putar layar
 
+Hide buttons
+Sembunyikan tombol
+
+Show buttons
+Tampilkan tombol
+
 # (in the title of the window)
 game mode
 mode game
@@ -1256,23 +1262,17 @@ Cari aplikasi
 Clear search
 Hapus pencarian
 
-Wi-Fi
-Wi-Fi
-
-No Wi-Fi
-Tidak ada Wi-Fi
-
-charging
-mengisi daya
-
-plugged in
-terhubung ke daya
-
 Navigation bar
 Bilah navigasi
 
 Show in apps
 Tampilkan di aplikasi
 
-Back, Home and Recents buttons over the bottom of apps. The home screen has them either way. They cover the bottom of the app, so they stay away in landscape, in games, in full screen and while you type.
-Tombol Kembali, Beranda, dan Terbaru di bagian bawah aplikasi. Layar beranda selalu memilikinya. Tombol ini menutupi bagian bawah aplikasi, jadi tidak muncul saat lanskap, bermain game, layar penuh, dan saat mengetik.
+Size
+Ukuran
+
+Navigation bar size
+Ukuran bilah navigasi
+
+Back, Home and Recents buttons at the bottom of apps, as on a phone. The app ends above them. They stay away in landscape, in games, in full screen and while you type. The home screen has them either way.
+Tombol Kembali, Beranda, dan Terbaru di bagian bawah aplikasi, seperti di ponsel. Aplikasi berakhir di atasnya. Tombol ini tidak muncul saat lanskap, bermain game, layar penuh, dan saat mengetik. Layar beranda selalu memilikinya.

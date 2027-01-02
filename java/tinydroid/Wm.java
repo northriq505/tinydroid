@@ -41,6 +41,8 @@ public abstract class Wm extends IWindowManager.Stub {
     final SurfaceSession ss = new SurfaceSession();
     boolean barHidden;
     int imeHeight;
+    /** Back, Home and Recents stand at the bottom of the app now (tinydroid.Nav): the app ends above them, as on a phone. */
+    boolean navShown;
 
     static int layer(int t) {
         if (t < 1000) return 2;
@@ -59,6 +61,14 @@ public abstract class Wm extends IWindowManager.Stub {
     static int sub(int t) { switch (t) { case 1001: return -2; case 1004: return -1; case 1002: return 2; case 1005: return 3; default: return 1; } }
     /** Height of the status bar; the bar itself is drawn by the compositor. */
     static int barHeight() { return 24 * Sys.display()[2] / 160; }
+    /** Height of the navigation bar, when it stands there (tinydroid.Nav draws it, Prefs.navSize says how tall). This much is reserved at the bottom: the app window ends above it, so nothing of the app is cut off or covered. */
+    static int navHeight() { return Prefs.navSize() * Sys.display()[2] / 160; }
+    /** How much of the bottom of this window the navigation bar takes: nothing for one that lies over the app, or on another display. */
+    int navInset(Win w) { return navShown && (w == null || w.on == null && w.a.type < 1000) ? navHeight() : 0; }
+    /** The navigation bar has come or gone: every window gets its new place and hears of the inset, so nothing of the app stands under it. */
+    void nav(boolean on) { if (on == navShown) return; navShown = on; for (Win w : new ArrayList<>(wins)) changed(w); }
+    /** The navigation bar is another height now (Prefs.navSize): the reserved space follows it at once. */
+    void navResized() { if (navShown) for (Win w : new ArrayList<>(wins)) changed(w); }
     Rect screen() { int[] d = Sys.display(); return new Rect(0, 0, d[0], d[1]); }
     private Rect screen(Win w) { return w == null || w.on == null ? screen() : w.on.all(); }
     void bars() { Sys.host(barHidden ? "bar 0" : "bar 1"); }
@@ -72,8 +82,8 @@ public abstract class Wm extends IWindowManager.Stub {
         b.setFrame(0, 0, d.right, barHeight());
         b.setVisible(!barHidden);
         InsetsSource n = s.getSource(InsetsState.ITYPE_NAVIGATION_BAR);
-        n.setFrame(0, d.bottom, d.right, d.bottom);
-        n.setVisible(true);
+        n.setFrame(0, d.bottom - navInset(w), d.right, d.bottom);
+        n.setVisible(navShown);
         InsetsSource t = s.getSource(InsetsState.ITYPE_TOP_TAPPABLE_ELEMENT);
         t.setFrame(0, 0, d.right, barHeight());
         t.setVisible(!barHidden);
@@ -85,6 +95,7 @@ public abstract class Wm extends IWindowManager.Stub {
         Rect d = screen(w), p = new Rect(d);
         int fit = w.on != null ? 0 : a.getFitInsetsTypes();
         if ((fit & WindowInsets.Type.statusBars()) != 0 && !barHidden) p.top += barHeight();
+        if ((fit & WindowInsets.Type.navigationBars()) != 0) p.bottom -= navInset(w);
         if ((fit & WindowInsets.Type.ime()) != 0) p.bottom -= imeHeight;
         if (w.parent != null && (a.flags & WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) == 0) p.set(w.parent.frame);
         int pw = p.width(), ph = p.height();
@@ -282,7 +293,7 @@ public abstract class Wm extends IWindowManager.Stub {
     void moved(Win w, boolean draws, android.content.res.Configuration c) {
         layout(w); place(w);
         int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
-        try { w.client.resized(w.frame, new Rect(0, barHidden ? 0 : b, 0, 0), new Rect(), new Rect(0, b, 0, 0), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
+        try { w.client.resized(w.frame, new Rect(0, barHidden ? 0 : b, 0, navInset(w)), new Rect(), new Rect(0, b, 0, navInset(w)), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
     }
     /** It keeps its place, but nothing to draw on. */
     static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; }
@@ -669,13 +680,13 @@ public abstract class Wm extends IWindowManager.Stub {
     public void getBaseDisplaySize(int d, Point p) { getInitialDisplaySize(d, p); }
     public int getInitialDisplayDensity(int d) { return Sys.display()[2]; }
     public int getBaseDisplayDensity(int d) { return Sys.display()[2]; }
-    public boolean hasNavigationBar(int d) { return false; }
+    public boolean hasNavigationBar(int d) { return d == 0 && navShown; }
     public int getDockedStackSide() { return -1; }
     public int getPreferredOptionsPanelGravity(int d) { return Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM; }
-    public void getStableInsets(int d, Rect r) { r.set(0, d == 0 ? barHeight() : 0, 0, 0); }
+    public void getStableInsets(int d, Rect r) { r.set(0, d == 0 ? barHeight() : 0, 0, d == 0 ? navInset(null) : 0); }
     public boolean getWindowInsets(WindowManager.LayoutParams a, int d, Rect c, Rect s, DisplayCutout.ParcelableWrapper cut, InsetsState out) {
         if (d != 0) { out.set(new InsetsState(), true); c.setEmpty(); s.setEmpty(); return false; }
-        out.set(insets(null), true); c.set(0, barHidden ? 0 : barHeight(), 0, 0); s.set(0, barHeight(), 0, 0); return false;
+        out.set(insets(null), true); c.set(0, barHidden ? 0 : barHeight(), 0, navInset(null)); s.set(0, barHeight(), 0, navInset(null)); return false;
     }
     public Region getCurrentImeTouchRegion() { return new Region(); }
 
@@ -697,8 +708,8 @@ public abstract class Wm extends IWindowManager.Stub {
             frame.set(w.frame);
             st.set(wm.insets(w), true);
             int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
-            ci.set(0, wm.barHidden ? 0 : b, 0, 0);
-            si.set(0, b, 0, 0);
+            ci.set(0, wm.barHidden ? 0 : b, 0, wm.navInset(w));
+            si.set(0, b, 0, wm.navInset(w));
             return WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | (wm.fingers ? WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE : 0);
         }
         public int addToDisplay(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, Rect f, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) { return addToDisplayAsUser(c, seq, a, vis, disp, 0, f, ci, si, cut, ch, st, ctl); }
