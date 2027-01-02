@@ -67,8 +67,10 @@ public abstract class Am extends IActivityManager.Stub {
     static class Rec { IIntentReceiver r; IntentFilter f; String perm; final int in = Realm.now(); }
     final ArrayList<Rec> recs = new ArrayList<>();
     static Intent battery() {
+        // the battery of the computer (Tahap 5); voltage and temperature are presentation, nobody measures them here
+        int[] b = Misc.battery();
         Intent i = new Intent(Intent.ACTION_BATTERY_CHANGED);
-        i.putExtra("level", 80); i.putExtra("scale", 100); i.putExtra("status", 3); i.putExtra("health", 2); i.putExtra("plugged", 0); i.putExtra("present", true); i.putExtra("voltage", 3900); i.putExtra("temperature", 280); i.putExtra("technology", "Li-ion");
+        i.putExtra("level", b[0]); i.putExtra("scale", 100); i.putExtra("status", Misc.batteryStatus(b)); i.putExtra("health", 2); i.putExtra("plugged", b[2] == 1 ? 1 : 0); i.putExtra("present", true); i.putExtra("voltage", 3900); i.putExtra("temperature", 280); i.putExtra("technology", "Li-ion");
         return i;
     }
     public Intent registerReceiverWithFeature(IApplicationThread c, String pkg, String feat, IIntentReceiver r, IntentFilter f, String perm, int user, int flags) {
