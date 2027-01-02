@@ -257,10 +257,37 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     /** What a package says about a permission that it has made */
     static PermissionInfo permission(PackageParser.Package p, String n) { if (p != null) for (PackageParser.Permission x : p.permissions) if (x.info.name.equals(n)) return x.info; return null; }
+    /** Permissions microG's own code checks before it will answer an
+        account or Google-package call (fix6): its AccountContentProvider
+        refuses with "missing google package permission or GET_ACCOUNTS"
+        unless the caller holds one of these. On a microG ROM the
+        running app and the presented microG packages hold them; here
+        that is true only while the profile turns microG on, and only
+        for the running app or a presented microG package -- an app
+        with microG off gains nothing. */
+    private static boolean gmsPerm(String name) {
+        if (name == null) return false;
+        switch (name) {
+            case "android.permission.GET_ACCOUNTS": case "android.permission.MANAGE_ACCOUNTS":
+            case "android.permission.AUTHENTICATE_ACCOUNTS": case "android.permission.USE_CREDENTIALS":
+            case "android.permission.FAKE_PACKAGE_SIGNATURE": return true;
+        }
+        for (String p : new String[] { "com.google.android.gms.permission.", "com.google.android.googleapps.permission.",
+                "com.google.android.providers.gsf.permission.", "com.google.android.c2dm.permission.",
+                "org.microg.gms.permission.", "app.morphe.android.gms.permission.", "app.revanced.android.gms.permission." })
+            if (name.startsWith(p)) return true;
+        return false;
+    }
+    private static final java.util.Set<String> gmsPermLog = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     int perm(String name, String pkg) {
-        // microG's self-check: signature spoofing is granted to microG's
-        // own packages when the running app's profile turns microG on
-        if ("android.permission.FAKE_PACKAGE_SIGNATURE".equals(name) && Gms.on() && Gms.pkg(pkg)) return 0;
+        // microG's self-check and account gate (fix6): signature
+        // spoofing, GET_ACCOUNTS and the google-package permissions
+        // are granted to microG's own packages and to the running app
+        // when its profile turns microG on
+        if (Gms.on() && gmsPerm(name) && (Gms.pkg(pkg) || app != null && app.packageName.equals(pkg))) {
+            if (gmsPermLog.add(name + " " + pkg)) android.util.Log.w("tinydroid", "gms permission grant perm=" + name + " package=" + pkg);
+            return 0;
+        }
         PackageParser.Package p = pkg(pkg);
         if (p == null) return -1;
         if ("android".equals(pkg) || p == app && Probe.may(name)) return 0;
@@ -269,7 +296,15 @@ public abstract class Pm extends IPackageManager.Stub {
         return p.requestedPermissions.contains(name) ? 0 : -1;
     }
     public int checkPermission(String perm, String pkg, int user) { return perm(perm, pkg); }
-    public int checkUidPermission(String perm, int uid) { return uid == 1000 ? 0 : app == null ? -1 : perm(perm, app.packageName); }
+    public int checkUidPermission(String perm, int uid) {
+        if (uid == 1000) return 0;
+        if (app == null) return -1;
+        // the one process is the app and, with microG on, the presented
+        // microG packages too (fix6): a uid check for a google-package
+        // permission must answer as either of them would
+        if ((uid == UID || uid == UID + 1) && Gms.on() && gmsPerm(perm)) return perm(perm, app.packageName);
+        return uid == UID ? perm(perm, app.packageName) : -1;
+    }
 
     public ApplicationInfo getApplicationInfo(String n, int flags, int user) {
         PackageParser.Package p = pkg(n);
@@ -318,7 +353,25 @@ public abstract class Pm extends IPackageManager.Stub {
         return new ParceledListSlice<>(l);
     }
     public int getPackageUid(String n, int flags, int user) { return pkg(n) == null ? -1 : "android".equals(n) ? 1000 : UID; }
-    public String[] getPackagesForUid(int uid) { return uid == UID && app != null ? new String[] { app.packageName } : uid == 1000 ? new String[] { "android" } : null; }
+    /** The packages of a uid. Everything runs in one process under one
+        uid; with microG on, that process is also the presented microG
+        packages (their providers, services and authenticator run beside
+        the app), so the uid is related to them as well. microG checks
+        exactly this before answering a call and crashed Morphe in fix5
+        with "UID [10085] is not related to packageName
+        [app.morphe.android.gms]" because only the running app was
+        named. With microG off nothing is added, and no other app's
+        package is ever claimed. */
+    public String[] getPackagesForUid(int uid) {
+        if (uid == 1000) return new String[] { "android" };
+        if (app == null || uid != UID && uid != UID + 1) return null;
+        if (!Gms.on()) return uid == UID ? new String[] { app.packageName } : null;
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        l.add(app.packageName);
+        for (String n : Gms.ALL) if (!l.contains(n)) l.add(n);
+        if (gmsPermLog.add("uid " + uid)) android.util.Log.w("tinydroid", "gms uid packages uid=" + uid + " app=" + app.packageName + " related=" + (l.size() - 1) + " microG packages");
+        return l.toArray(new String[0]);
+    }
     // whoever gives a list gets as many answers
     public String[] getNamesForUids(int[] u) { String[] r = new String[u.length]; for (int i = 0; i < r.length; i++) r[i] = getNameForUid(u[i]); return r; }
     public String[] currentToCanonicalPackageNames(String[] n) { return n.clone(); }
@@ -358,7 +411,7 @@ public abstract class Pm extends IPackageManager.Stub {
     public void registerDexModule(String pkg, String path, boolean shared, android.content.pm.IDexModuleRegisterCallback cb) { if (cb != null) try { cb.onDexModuleRegistered(path, true, "Dex module registered successfully"); } catch (android.os.RemoteException e) { } }
     public boolean isPackageAvailable(String n, int user) { return pkg(n) != null; }
     public int checkSignatures(String a, String b) { return !there(a) || !there(b) ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : a.equals(b) || Gms.spoof(a) && Gms.spoof(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH; }
-    public int checkUidSignatures(int a, int b) { return a == b ? 0 : -3; }
+    public int checkUidSignatures(int a, int b) { return a == b || Gms.on() && (a == UID || a == UID + 1) && (b == UID || b == UID + 1) ? 0 : -3; }
     private static boolean signed(PackageParser.Package p, byte[] cert, int type) { return p != null && (type == PackageManager.CERT_INPUT_RAW_X509 ? p.mSigningDetails.hasCertificate(cert) : type == PackageManager.CERT_INPUT_SHA256 && p.mSigningDetails.hasSha256Certificate(cert)); }
     public boolean hasSigningCertificate(String n, byte[] cert, int type) {
         if (Gms.spoof(n) && cert != null) {
@@ -370,13 +423,23 @@ public abstract class Pm extends IPackageManager.Stub {
         }
         return signed(pkg(n), cert, type);
     }
-    public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
+    public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) {
+        String[] n = getPackagesForUid(uid);
+        if (n == null) return false;
+        // the uid is the app and, with microG on, the presented microG
+        // packages presenting Google's certificate (fix6)
+        for (String p : n) if (hasSigningCertificate(p, cert, type)) return true;
+        return false;
+    }
     /** Does the app that asks know this package? */
     private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || seesPkg(n) && (Apps.find(n) != null || Gms.spoof(n)); }
     public String getInstallerPackageName(String n) {
         // (stores ask about one app after the other, and to look for one takes a file for each that is installed: once is enough)
         Apps.App a = sees() || app != null && app.packageName.equals(n) ? Apps.find(n) : null;
         if (a == null && !there(n)) throw new IllegalArgumentException("Unknown package: " + n);
+        // a presented microG package was not installed by anybody the
+        // app could name; on a microG ROM it sits in the system image
+        if (a == null && Gms.spoof(n)) return "android";
         return a == null ? null : Apps.from(a);
     }
     public InstallSourceInfo getInstallSourceInfo(String n) { try { String f = getInstallerPackageName(n); return new InstallSourceInfo(f, null, null, f); } catch (IllegalArgumentException e) { return null; } }
