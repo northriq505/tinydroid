@@ -82,35 +82,37 @@ public abstract class Web implements WebViewFactoryProvider {
         WebPage page; private String agent; private int zoom = 100, font = 16, fixed = 13, least = 8, cache = LOAD_DEFAULT, mixed = MIXED_CONTENT_NEVER_ALLOW;
         /** JavaScript, files of the device, windows of their own */
         boolean js, files, many;
-        private boolean dom, wide, over, zooms = true, built, shows = true, open, content = true, images = true, noimg, noload, hand = true, fromfile, all, data, form = true, off;
+        boolean dom, wide, over, zooms = true, built, shows = true, open, content = true, images = true, noimg, noload, hand = true, fromfile, all, data, form = true, off, need = true, safe = true;
         /** Whoever only added a word to our name may have done so before the engine ran for the first time: then the version in it was a guess. */
         String agent() { return agent == null ? Web.agent() : agent.replace("Chrome/" + WebEngine.GUESS + " ", "Chrome/" + WebEngine.version() + " "); }
         public String getUserAgentString() { return agent(); }
         public void setUserAgentString(String s) { agent = s == null || s.isEmpty() ? null : s; page.agent(); }
         public boolean getJavaScriptEnabled() { return js; }
         public void setJavaScriptEnabled(boolean b) { if (js != b) { js = b; page.scripts(b); } }
-        public boolean getDomStorageEnabled() { return dom; } public void setDomStorageEnabled(boolean b) { dom = b; }
-        public boolean getDatabaseEnabled() { return data; } public void setDatabaseEnabled(boolean b) { data = b; }
+        public boolean getDomStorageEnabled() { return dom; } public void setDomStorageEnabled(boolean b) { if (dom != b) { dom = b; page.settings(); } }
+        public boolean getDatabaseEnabled() { return data; } public void setDatabaseEnabled(boolean b) { if (data != b) { data = b; page.settings(); } }
+        public boolean getNeedInitialFocus() { return need; } public void setNeedInitialFocus(boolean b) { need = b; }
+        public boolean getSafeBrowsingEnabled() { return safe; } public void setSafeBrowsingEnabled(boolean b) { safe = b; }
         public boolean getUseWideViewPort() { return wide; } public void setUseWideViewPort(boolean b) { if (wide != b) { wide = b; page.wide(); } }
         int letters(int n) { return Math.max(1, n * zoom / 100); }
         public boolean getLoadWithOverviewMode() { return over; } public void setLoadWithOverviewMode(boolean b) { over = b; }
         public boolean supportZoom() { return zooms; } public void setSupportZoom(boolean b) { zooms = b; }
         public boolean getBuiltInZoomControls() { return built; } public void setBuiltInZoomControls(boolean b) { built = b; }
         public boolean getDisplayZoomControls() { return shows; } public void setDisplayZoomControls(boolean b) { shows = b; }
-        public boolean getAllowFileAccess() { return files; } public void setAllowFileAccess(boolean b) { files = b; }
+        public boolean getAllowFileAccess() { return files; } public void setAllowFileAccess(boolean b) { if (files != b) { files = b; page.settings(); } }
         public boolean getAllowContentAccess() { return content; } public void setAllowContentAccess(boolean b) { content = b; }
         public boolean getAllowFileAccessFromFileURLs() { return fromfile; } public void setAllowFileAccessFromFileURLs(boolean b) { fromfile = b; }
         public boolean getAllowUniversalAccessFromFileURLs() { return all; } public void setAllowUniversalAccessFromFileURLs(boolean b) { all = b; }
-        public boolean getJavaScriptCanOpenWindowsAutomatically() { return open; } public void setJavaScriptCanOpenWindowsAutomatically(boolean b) { open = b; }
-        public boolean supportMultipleWindows() { return many; } public void setSupportMultipleWindows(boolean b) { many = b; }
+        public boolean getJavaScriptCanOpenWindowsAutomatically() { return open; } public void setJavaScriptCanOpenWindowsAutomatically(boolean b) { if (open != b) { open = b; page.settings(); } }
+        public boolean supportMultipleWindows() { return many; } public void setSupportMultipleWindows(boolean b) { if (many != b) { many = b; page.settings(); } }
         public boolean getLoadsImagesAutomatically() { return images; } public void setLoadsImagesAutomatically(boolean b) { images = b; }
         public boolean getBlockNetworkImage() { return noimg; } public void setBlockNetworkImage(boolean b) { noimg = b; }
         public boolean getBlockNetworkLoads() { return noload; } public void setBlockNetworkLoads(boolean b) { noload = b; }
         public boolean getMediaPlaybackRequiresUserGesture() { return hand; } public void setMediaPlaybackRequiresUserGesture(boolean b) { hand = b; }
-        public boolean getSaveFormData() { return form; } public void setSaveFormData(boolean b) { form = b; }
+        public boolean getSaveFormData() { return form; } public void setSaveFormData(boolean b) { if (form != b) { form = b; page.settings(); } }
         public boolean getOffscreenPreRaster() { return off; } public void setOffscreenPreRaster(boolean b) { off = b; }
         public int getCacheMode() { return cache; } public void setCacheMode(int m) { cache = m; }
-        public int getMixedContentMode() { return mixed; } public void setMixedContentMode(int m) { mixed = m; }
+        public int getMixedContentMode() { return mixed; } public void setMixedContentMode(int m) { if (mixed != m) { mixed = m; page.settings(); } }
         public int getTextZoom() { return zoom; } public void setTextZoom(int z) { zoom = z; page.fonts(); }
         public int getDefaultFontSize() { return font; } public void setDefaultFontSize(int f) { font = f; page.fonts(); }
         public int getDefaultFixedFontSize() { return fixed; } public void setDefaultFixedFontSize(int f) { fixed = f; page.fonts(); }
