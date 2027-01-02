@@ -98,7 +98,11 @@ public final class Boot {
             java.lang.reflect.Method m = x.getDeclaredMethod("createAppContext", ActivityThread.class, k.getClass()), o = x.getDeclaredMethod("setOuterContext", android.content.Context.class);
             m.setAccessible(true); o.setAccessible(true);
             android.content.Context c = (android.content.Context) m.invoke(null, thread, k);
-            android.app.Application a = android.app.Instrumentation.newApplication(android.app.Application.class, c);
+            // the other package's own Application, when it has one
+            // (microG's services expect its initialisation to have run)
+            Class<?> ac = android.app.Application.class;
+            if (i.className != null) try { ac = Class.forName(i.className, true, ((android.app.LoadedApk) k).getClassLoader()); } catch (Throwable e) { android.util.Log.w("tinydroid", "application of " + i.packageName, e); }
+            android.app.Application a = android.app.Instrumentation.newApplication(ac, c);
             o.invoke(c, a);
             // (this list also keeps `k`, which the thread itself holds only weakly)
             java.lang.reflect.Field l = ActivityThread.class.getDeclaredField("mAllApplications");
@@ -191,5 +195,24 @@ public final class Boot {
         c.windowConfiguration.setRotation(d[4]);
         c.seq = ++seq;
         return cfg = c;
+    }
+
+    /** A content provider of another package, made here in this process
+        (microG's gservices/chimera providers, asked for by an app whose
+        profile turns microG on). Null when it cannot be made; the
+        ProviderInfo still answers, so the lookup itself does not fail. */
+    static android.content.IContentProvider provider(android.content.pm.ProviderInfo p) {
+        try {
+            beside(p.applicationInfo);
+            Object k = thread.getPackageInfoNoCheck(p.applicationInfo, Am.compat());
+            ClassLoader cl = ((android.app.LoadedApk) k).getClassLoader();
+            android.content.ContentProvider cp = (android.content.ContentProvider) cl.loadClass(p.name).getDeclaredConstructor().newInstance();
+            Class<?> x = Class.forName("android.app.ContextImpl");
+            java.lang.reflect.Method m = x.getDeclaredMethod("createAppContext", ActivityThread.class, k.getClass());
+            m.setAccessible(true);
+            android.content.Context c = (android.content.Context) m.invoke(null, thread, k);
+            cp.attachInfo(c, p);
+            return cp.getIContentProvider();
+        } catch (Throwable e) { android.util.Log.w("tinydroid", "provider " + p.authority, e); return null; }
     }
 }

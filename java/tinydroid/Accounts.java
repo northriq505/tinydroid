@@ -78,10 +78,10 @@ public abstract class Accounts extends IAccountManager.Stub {
             n.name = x.getString("n");
             for (String p : s.keySet()) n.shown.put(p, s.getInt(p));
             if (k.mine) { n.pass = x.has("p") ? x.getString("p") : null; n.before = x.has("b") ? x.getString("b") : null; n.when = x.getLong("w"); words(x.getJSONObject("d"), n.data); words(x.getJSONObject("t"), n.tokens); }
-            else if (!sees(shown(k, n, pkg, false)) && !(Gms.on() && "com.google".equals(type))) continue;
+            else if (!sees(shown(k, n, pkg, false)) && !(Gms.on() && Gms.accountType(type))) continue;
             // cached auth tokens of a Google account, for an app with
             // microG on; passwords and user data stay microG's alone
-            if (!k.mine && Gms.on() && "com.google".equals(type)) words(x.getJSONObject("t"), n.tokens);
+            if (!k.mine && Gms.on() && Gms.accountType(type)) words(x.getJSONObject("t"), n.tokens);
             k.l.add(n);
         }
         return k;
@@ -154,7 +154,7 @@ public abstract class Accounts extends IAccountManager.Stub {
         for (Kind k : all().values()) if (type == null || type.equals(k.type)) for (One o : k.l)
             // Tahap 7: an app with microG on sees the Google accounts
             // microG added, as it would on a phone with Play services
-            if (sees(shown(k, o, pkg, k.mine)) || Gms.on() && "com.google".equals(k.type)) l.add(new Account(o.name, k.type));
+            if (sees(shown(k, o, pkg, k.mine)) || Gms.on() && Gms.accountType(k.type)) l.add(new Account(o.name, k.type));
         return l.toArray(new Account[0]);
     }
     public Account[] getAccountsAsUser(String type, int user, String pkg) { return seen(type); }
@@ -165,8 +165,8 @@ public abstract class Accounts extends IAccountManager.Stub {
     public AuthenticatorDescription[] getAuthenticatorTypes(int user) {
         ArrayList<AuthenticatorDescription> l = new ArrayList<>();
         for (Auth a : auths().values()) l.add(a.d);
-        if (Gms.on() && Gms.installed() && !auths().containsKey("com.google"))
-            l.add(new AuthenticatorDescription("com.google", Gms.GMS, 0, 0, 0, 0, false));
+        if (Gms.on() && Gms.installed()) for (String t : Gms.ACCOUNT_TYPES) if (!auths().containsKey(t))
+            l.add(new AuthenticatorDescription(t, Gms.installed("gms"), 0, 0, 0, 0, false));
         return l.toArray(new AuthenticatorDescription[0]);
     }
 
@@ -279,7 +279,7 @@ public abstract class Accounts extends IAccountManager.Stub {
         Auth x = auths().get(a.type);
         boolean custom = x != null && x.d.customTokens;
         One had = null;
-        synchronized (this) { if (mine(a.type) || Gms.on() && "com.google".equals(a.type)) had = find(a); }
+        synchronized (this) { if (mine(a.type) || Gms.on() && Gms.accountType(a.type)) had = find(a); }
         // a fresh token is microG's own work and needs its process; the
         // cached one above is what can be answered while another app runs
         String t = had == null || custom ? null : had.tokens.get(kind);
@@ -296,13 +296,15 @@ public abstract class Accounts extends IAccountManager.Stub {
     public void getAuthTokenLabel(IAccountManagerResponse r, String type, String kind) { new Talk(r, type, false, (s, k) -> s.getAuthTokenLabel(k, kind), null); }
     public void addAccount(IAccountManagerResponse r, String type, String kind, String[] want, boolean page, Bundle o) throws RemoteException {
         if (type == null) throw new IllegalArgumentException("accountType is null");
-        if ("com.google".equals(type) && Gms.on() && Gms.installed() && !Gms.GMS.equals(me())) {
-            // sign-in happens in microG itself: hand the app an intent that
-            // opens microG, where Ariq adds the account; it is then visible
-            // here through seen() above
-            Apps.App g = Apps.find(Gms.GMS);
+        if (Gms.accountType(type) && Gms.on() && Gms.installed() && !Gms.pkg(me())) {
+            // sign-in happens in microG itself, under whichever name it
+            // is installed: hand the app an intent that opens it, where
+            // Ariq adds the account; it is then visible here through
+            // seen() above
+            String gms = Gms.installed("gms");
+            Apps.App g = Apps.find(gms);
             Bundle b = new Bundle();
-            b.putParcelable(AccountManager.KEY_INTENT, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(Gms.GMS, g.main)));
+            b.putParcelable(AccountManager.KEY_INTENT, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(gms, g.main)));
             r.onResult(b);
             return;
         }
