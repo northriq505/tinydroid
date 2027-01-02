@@ -82,8 +82,7 @@ public abstract class Pm extends IPackageManager.Stub {
         }
         a.seInfo = "default"; a.storageUuid = STORAGE;
         a.initForUser(0);
-        for (String s : new String[] { "", "/files", "/cache", "/code_cache", "/databases", "/shared_prefs" }) { new File(data + s).mkdirs(); }
-        new File(a.deviceProtectedDataDir).mkdirs();
+        dirs(a);
         for (PackageParser.Instrumentation x : p.instrumentation) {
             InstrumentationInfo i = x.info;
             i.sourceDir = a.sourceDir; i.publicSourceDir = a.publicSourceDir; i.splitNames = p.splitNames; i.splitSourceDirs = a.splitSourceDirs; i.splitPublicSourceDirs = a.splitPublicSourceDirs;
@@ -143,6 +142,23 @@ public abstract class Pm extends IPackageManager.Stub {
         a.nativeLibraryRootDir = file.startsWith("/system/") ? "/system/lib/" + a.packageName : "/data/app-lib/" + a.packageName; a.nativeLibraryDir = a.nativeLibraryRootDir;
         a.primaryCpuAbi = "arm64-v8a"; a.seInfo = "default"; a.storageUuid = STORAGE;
         a.initForUser(0);
+        dirs(a);
+    }
+    /** The data directories of a package, made before any of its code
+        runs. On a phone the installer makes them; here a package can be
+        presented under another name (a microG role or family nobody
+        installed, fix5) or run beside the app (its provider, service
+        or page), and then nobody had made them: microG's gservices
+        provider crashed Morphe with SQLiteCantOpenDatabaseException
+        because /data/user/0/app.morphe.android.gsf/databases did not
+        exist. Making them is idempotent and touches no existing data. */
+    static void dirs(ApplicationInfo a) {
+        if (a == null) return;
+        if (a.dataDir == null) a.initForUser(0);
+        for (String root : new String[] { a.dataDir, a.deviceProtectedDataDir, a.credentialProtectedDataDir }) {
+            if (root == null) continue;
+            for (String s : new String[] { "", "/files", "/cache", "/code_cache", "/databases", "/shared_prefs", "/no_backup" }) new File(root + s).mkdirs();
+        }
     }
     PackageParser.Package pkg(String n) {
         PackageParser.Package p = pkgs.get(n);
@@ -200,6 +216,11 @@ public abstract class Pm extends IPackageManager.Stub {
                 ai.credentialProtectedDataDir = ai.dataDir;
                 ai.deviceProtectedDataDir = "/data/user_de/0/" + behind;
             }
+            // a presented role/family (gsf or vending nobody installed,
+            // another family's name) has its own dataDir from place();
+            // it must exist with its subdirectories before the real
+            // microG provider/service code runs under that name
+            dirs(ai);
             pkgs.put(n, p);
         }
         if (p == null && "android".equals(n)) {

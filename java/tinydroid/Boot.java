@@ -88,6 +88,7 @@ public final class Boot {
     /** Pages and services of other packages (ours, "android") run in the process of the app. Their Application is made here, before LoadedApk.makeApplication would do it: that also takes
      * their rules for the network for those of the process. If the app has rules for some domains it ended there, and otherwise it was left without its own: which certificates it trusts, and its pins. */
     static void beside(android.content.pm.ApplicationInfo i) {
+        Pm.dirs(i);
         if (i.packageName.equals(Pm.get().app.packageName)) return;
         try {
             Object k = thread.getPackageInfoNoCheck(i, Am.compat());
@@ -210,6 +211,7 @@ public final class Boot {
             return null;
         }
         try {
+            Pm.dirs(p.applicationInfo);
             beside(p.applicationInfo);
             Object k = thread.getPackageInfoNoCheck(p.applicationInfo, Am.compat());
             ClassLoader cl = ((android.app.LoadedApk) k).getClassLoader();

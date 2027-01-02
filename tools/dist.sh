@@ -6,8 +6,8 @@ bash tools/licences.sh "$I" "$(dirname "$O")"; python3 -B tools/mkimage.py --wor
 # a program with the switches for scripts, which the one for the package does not have
 cargo build --profile quick -p tinydroid
 # what belongs to this very version goes into the program, too (host/src/own.rs)
-rm -rf target/own target/own.zip; mkdir -p target/own/system/framework target/own/system/app; cp target/tinydroid.dex target/own/system/framework/; cp target/home.apk target/own/system/app/; I18N=apex/com.android.i18n/etc/icu; mkdir -p target/own/$I18N; cp java/icu/translit66l.dat target/own/$I18N/
-(cd target/own && zip -q -9 ../own.zip system/framework/tinydroid.dex system/app/home.apk $I18N/translit66l.dat); export TINYDROID_OWN=$PWD/target/own.zip
+rm -rf target/own target/own.zip; mkdir -p target/own/system/framework target/own/system/app; cp target/tinydroid.dex target/own/system/framework/; cp target/home.apk target/own/system/app/; bash tools/microg.sh; cp target/microg/com.google.android.gms-252432038.apk target/own/system/app/microg-services.apk; cp target/microg/com.android.vending-85222538.apk target/own/system/app/microg-companion.apk; I18N=apex/com.android.i18n/etc/icu; mkdir -p target/own/$I18N; cp java/icu/translit66l.dat target/own/$I18N/
+(cd target/own && zip -q -9 ../own.zip system/framework/tinydroid.dex system/app/home.apk system/app/microg-services.apk system/app/microg-companion.apk $I18N/translit66l.dat); export TINYDROID_OWN=$PWD/target/own.zip
 # (messages about faults name the file, but not where the libraries lie on the machine that builds)
 cargo build --release -p tinydroid --no-default-features --config "target.x86_64-unknown-linux-gnu.rustflags=['--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=/cargo']"
 mkdir -p $D

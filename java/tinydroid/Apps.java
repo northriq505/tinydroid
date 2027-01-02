@@ -84,7 +84,20 @@ public final class Apps {
         if (n != null) for (String s : n) { String f = Bundles.IN + "/" + s; if (!s.startsWith(".") && Bundles.named(s) && !Bundles.tried.contains(f)) l.add(f.equals(Bundles.wanted) ? 0 : l.size(), f); }
         return l;
     }
-    static App find(String pkg) { for (App a : list()) if (a.pkg.equals(pkg)) return a; return null; }
+    static App find(String pkg) {
+        for (App a : list()) if (a.pkg.equals(pkg)) return a;
+        // a system app nobody has looked into yet (the built-in microG
+        // unpacked into /system/app on first start, fix5): look into it
+        // now, so it is found even when an app that needs it is opened
+        // before the home screen ever scanned. Only /system/app, so a
+        // user APK is never parsed behind the home screen's back.
+        File[] f = new File("/system/app").listFiles();
+        if (f != null) for (File x : f) if (x.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk") && load(x) == null && x.exists()) {
+            App a = add(x.getPath());
+            if (a != null && a.pkg.equals(pkg)) return a;
+        }
+        return null;
+    }
 
     // ---- what apps take from each other ----
     static final class Door { App app; String name, label; }
