@@ -224,7 +224,7 @@ public abstract class Am extends IActivityManager.Stub {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
-            if (Gms.spoof(x.packageName)) Log.i("tinydroid", "gms service start action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
+            if (Gms.spoof(x.packageName)) Log.w("tinydroid", "gms service start action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
             ComponentName n = new ComponentName(x.packageName, x.name);
             synchronized (svcs) { if (!Pm.main(x.processName) && !Gms.spoof(x.packageName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
@@ -274,7 +274,7 @@ public abstract class Am extends IActivityManager.Stub {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return 0;
-            if (Gms.spoof(x.packageName)) Log.i("tinydroid", "gms service bind action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
+            if (Gms.spoof(x.packageName)) Log.w("tinydroid", "gms service bind action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
             ComponentName n = new ComponentName(x.packageName, x.name);
             Say said = null;
             Svc s; Bind b;
@@ -369,7 +369,7 @@ public abstract class Am extends IActivityManager.Stub {
                 if (h.provider == null) h.provider = GmsProvider.make(p);
                 if (h.provider != null) {
                     gmsProviders.put(auth, h.provider);
-                    Log.i("tinydroid", "gms provider created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
+                    Log.w("tinydroid", "gms provider created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
                 } else Log.w("tinydroid", "gms provider could not be created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
             }
         }
