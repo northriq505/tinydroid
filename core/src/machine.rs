@@ -424,9 +424,15 @@ impl Machine {
         let now = self.vm.host.now();
         if action == 0 { self.wake(now); }
         self.vm.ext.fw.pulse.hand = now;
-        // a finger on the status bar pulls down the shade (Tahap 6: Quick Settings is there even with no notifications); the app hears nothing of it
+        // a finger on the status bar pulls down the shade (Tahap 6: Quick Settings is there even with no notifications); the app hears nothing of it.
+        // Tahap 6 fix2: the pull is forwarded finger by finger with the guest y, so the panel follows the finger and settles on release, as Android's shade does
         if action == 0 && id == 0 { let u = &self.vm.ext.fw.ui; self.pull = u.bar != 0 && y < crate::fw::sysui::bar_h(&self.vm) as f32; }
-        if self.pull { if action == 1 { self.tell("Ltinydroid/Notes;", "open(Ljava/lang/String;)V", ""); } if action == 1 || action == 3 { self.pull = false; } return; }
+        if self.pull {
+            let what = match action { 0 => "d", 2 => "m", 1 => "u", _ => "c" };
+            self.tell("Ltinydroid/Notes;", "open(Ljava/lang/String;)V", &format!("{what} {y}"));
+            if action == 1 || action == 3 { self.pull = false; }
+            return;
+        }
         if let Some(c) = &mut self.vm.ext.fw.pulse.cost { if c.touch == 0 { c.touch = now; } }
         let ms = (now / 1_000_000) as i64;
         if action == 0 { self.down = ms; }

@@ -101,8 +101,8 @@ public abstract class Notes extends INotificationManager.Stub {
         for (String s : new String[] { pkg, label, title, text }) b.append(' ').append(android.util.Base64.encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP));
         Sys.host(b.toString());
     }
-    /** From the runtime: somebody has pulled at the status bar */
-    static void open(String s) { Shade.open(); }
+    /** From the runtime: a finger on the status bar, forwarded as "d/m/u/c <y>" so the shade follows it */
+    static void open(String s) { if (s == null || s.isEmpty()) Shade.open(); else Shade.drag(s); }
     /** `flags`: what the notification is besides, one of a service in the foreground */
     static void put(String pkg, String op, String tag, int id, Notification n, int flags) {
         NotificationChannel c = ((Notes) Services.get("notification")).channel(n.getChannelId());

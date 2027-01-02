@@ -7,11 +7,11 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.*;
 import android.view.*;
+import android.view.animation.PathInterpolator;
 import android.widget.*;
 import java.io.File;
 import java.util.*;
 import tinydroid.Apps;
-import tinydroid.Browse;
 import tinydroid.Prefs;
 import tinydroid.Stats;
 
@@ -21,12 +21,24 @@ import static tinydroid.Sys.tr;
  * Settings. Tahap 6: the pages a phone has — About phone, Storage, Apps
  * (with clear cache/data, a snapshot first) and Permissions per app —
  * above what Tinydroid itself can choose. The homepage icons are AOSP
- * Settings' own (res/drawable/ic_homepage_*.xml, Apache-2.0), and the
- * rows follow its plain list: icon, name, one line under it.
+ * Settings' own (res/drawable/ic_homepage_*.xml, Apache-2.0).
+ *
+ * Tahap 6 fix2: the look and movement follow AOSP Settings on Android 11
+ * (the guest framework's version): white app bar, primary text #de000000,
+ * secondary #8a000000, accent #1a73e8, 16dp row padding, 16sp titles with
+ * 14sp summaries, and page changes slide and fade over 300 ms with
+ * SystemUI's FAST_OUT_SLOW_IN curve (PathInterpolator 0.4, 0, 0.2, 1),
+ * forward from the right, back from the left. This is Tinydroid code
+ * with AOSP values, not the Settings APK: that APK is platform-signed
+ * with sharedUserId android.uid.system and needs system_server services
+ * Tinydroid does not have (docs/architecture.md). See NOTICE.
  */
 public class Settings extends Activity {
     private final List<Runnable> marks = new ArrayList<>();
-    private String page = "main";
+    private String page = "main", prevPage;
+    // AOSP text colours and accent (Android 11 Settings / Material)
+    private static final int PRIMARY = 0xde000000, SECONDARY = 0x8a000000, ACCENT = 0xff1a73e8;
+    private static final PathInterpolator FAST_OUT_SLOW_IN = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
     private Apps.App current;
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     private TextView text(String s, float sp, int color, String font) { TextView t = new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color); t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START); t.setTypeface(Typeface.create(font, 0)); return t; }
@@ -43,17 +55,20 @@ public class Settings extends Activity {
     }
     /** The title bar and the scrolling list under it; a page that is not the first gets a back arrow. */
     private LinearLayout shell(String name) {
+        int dir = page.equals(prevPage) ? 0 : page.equals("main") ? -1 : 1;
+        prevPage = page;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Browse.DEEP);
-        bar.setPadding(dp(8), dp(24), dp(20), 0);
+        bar.setBackgroundColor(Color.WHITE);
+        bar.setPadding(dp(4), dp(24), dp(16), 0);
         if (!page.equals("main")) {
-            TextView back = text("←", 22, Color.WHITE, "sans-serif");
+            TextView back = text("\u2190", 22, PRIMARY, "sans-serif");
             back.setPadding(dp(12), dp(8), dp(12), dp(8));
+            back.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f000000), null, new ColorDrawable(-1)));
             back.setContentDescription(tr("Back"));
             back.setOnClickListener(v -> onBackPressed());
             bar.addView(back);
@@ -61,7 +76,7 @@ public class Settings extends Activity {
             View pad = new View(this);
             bar.addView(pad, new LinearLayout.LayoutParams(dp(12), 1));
         }
-        TextView title = text(name, 20, Color.WHITE, "sans-serif-medium");
+        TextView title = text(name, 20, PRIMARY, "sans-serif-medium");
         title.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
         root.addView(bar, new LinearLayout.LayoutParams(-1, dp(80)));
@@ -72,14 +87,20 @@ public class Settings extends Activity {
         s.addView(l);
         root.addView(s, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        if (dir != 0) {
+            // the page arrives as AOSP Settings' fragments do: in from the side, fading, 300 ms
+            root.setTranslationX(dir * dp(56));
+            root.setAlpha(0f);
+            root.animate().translationX(0f).alpha(1f).setDuration(300).setInterpolator(FAST_OUT_SLOW_IN).start();
+        }
         return l;
     }
     /** A homepage row: the AOSP icon, the name, one line under it. */
     private void homeRow(LinearLayout l, int icon, String name, String about, Runnable tap) {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(20), dp(12), dp(20), dp(12));
-        r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1f57c3), null, new ColorDrawable(-1)));
+        r.setPadding(dp(16), dp(12), dp(16), dp(12));
+        r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1a73e8), null, new ColorDrawable(-1)));
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
         r.addView(iv, new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -87,8 +108,8 @@ public class Settings extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
         cp.setMarginStart(dp(16));
-        c.addView(text(name, 16, Browse.INK, "sans-serif"));
-        c.addView(text(about, 13, 0xff5b6b8a, "sans-serif"));
+        c.addView(text(name, 16, PRIMARY, "sans-serif"));
+        c.addView(text(about, 14, SECONDARY, "sans-serif"));
         r.addView(c, cp);
         r.setContentDescription(name);
         r.setOnClickListener(v -> tap.run());
@@ -98,9 +119,9 @@ public class Settings extends Activity {
     private void infoRow(LinearLayout l, String name, String value) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setPadding(dp(20), dp(10), dp(20), dp(10));
-        r.addView(text(name, 16, Browse.INK, "sans-serif"));
-        r.addView(text(value, 13, 0xff5b6b8a, "sans-serif"));
+        r.setPadding(dp(16), dp(10), dp(16), dp(10));
+        r.addView(text(name, 16, PRIMARY, "sans-serif"));
+        r.addView(text(value, 14, SECONDARY, "sans-serif"));
         l.addView(r);
     }
     private void showMain() {
@@ -120,14 +141,14 @@ public class Settings extends Activity {
             row(l, n == 0 ? tr("Dynamic") : n + " FPS", what[i], true, () -> Prefs.fps() == n, () -> Prefs.fps(n));
         }
         l.addView(new Track(), new LinearLayout.LayoutParams(-1, dp(64)));
-        TextView t = text(tr("This is how movement looks with the choice above. If an app can't keep up with it, the number is divided evenly, such as 120 to 60, so that nothing stutters. Games are not divided: every frame is shown as soon as it is ready, and Unity games that usually stop at 60 go up to 90 or 120, too. If a game runs too fast, choose 60."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), 0, dp(20), dp(8));
+        TextView t = text(tr("This is how movement looks with the choice above. If an app can't keep up with it, the number is divided evenly, such as 120 to 60, so that nothing stutters. Games are not divided: every frame is shown as soon as it is ready, and Unity games that usually stop at 60 go up to 90 or 120, too. If a game runs too fast, choose 60."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), 0, dp(20), dp(8));
         l.addView(t);
         section(l, tr("Game mode"));
         String[] game = { tr("Automatic"), tr("On"), tr("Off") }, why = { tr("Turns on by itself when a game is opened."), tr("For all apps, not only games."), tr("Games use as little RAM as other apps.") };
         for (int i = 0; i < Prefs.GAME.length; i++) { String n = Prefs.GAME[i]; row(l, game[i], why[i], true, () -> Prefs.game().equals(n), () -> Prefs.game(n)); }
-        t = text(tr("In game mode RAM has no limit, and there are 60 frames per second unless something else is chosen above. All of this ends when the game is closed."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), 0, dp(20), dp(8));
+        t = text(tr("In game mode RAM has no limit, and there are 60 frames per second unless something else is chosen above. All of this ends when the game is closed."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), 0, dp(20), dp(8));
         l.addView(t);
         section(l, tr("Processor"));
         row(l, tr("Several cores at once"), tr("Apps that have a lot to compute use up to four cores and are done sooner. Turn this off if an app has problems with it. Applies from the next app you open."), false, Prefs::many, () -> Prefs.many(!Prefs.many()));
@@ -135,14 +156,14 @@ public class Settings extends Activity {
         String[] gl = { tr("Automatic"), tr("Graphics card"), tr("Processor") }, for_ = { tr("The graphics card for games, the processor for other apps."), tr("For all apps. The driver alone can use hundreds of MB of RAM."), tr("Uses the least RAM. Choose this if a game looks wrong.") };
         for (int i = 0; i < Prefs.GL.length; i++) { String n = Prefs.GL[i]; row(l, gl[i], for_[i], true, () -> Prefs.gl().equals(n), () -> Prefs.gl(n)); }
         row(l, tr("Straight to the window"), tr("What the graphics card draws is shown without being copied first, which is faster. Turn this off if a game stays blank or flickers."), false, Prefs::straight, () -> Prefs.straight(!Prefs.straight()));
-        t = text(tr("Applies from the next app you open."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), 0, dp(20), dp(8));
+        t = text(tr("Applies from the next app you open."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), 0, dp(20), dp(8));
         l.addView(t);
         section(l, tr("Web pages"));
         String[] web = { tr("Automatic"), tr("Hidden ones, too"), tr("Off") }, when = { tr("Chrome or Chromium of this computer runs without a window, and only while a web page can be seen in an app."), tr("Also for apps that load pages in the background. Uses more RAM."), tr("Apps only get a button that opens the page in the computer's browser.") };
         for (int i = 0; i < Prefs.WEB.length; i++) { String n = Prefs.WEB[i]; row(l, web[i], when[i], true, () -> Prefs.web().equals(n), () -> Prefs.web(n)); }
-        t = text(tr("The number in the status bar does not include the RAM of this browser. It is shown separately, such as 38 MB + web 140 MB."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), 0, dp(20), dp(8));
+        t = text(tr("The number in the status bar does not include the RAM of this browser. It is shown separately, such as 38 MB + web 140 MB."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), 0, dp(20), dp(8));
         l.addView(t);
         section(l, tr("Device"));
         row(l, tr("Language and time"), tr("Language, region, time zone and clock. Until you choose something, they are the same as on this computer."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.Place")));
@@ -153,9 +174,9 @@ public class Settings extends Activity {
         // how tall the bar is: the app ends above exactly this much, so a smaller bar leaves the app more room and covers none of it
         LinearLayout size = new LinearLayout(this);
         size.setOrientation(LinearLayout.VERTICAL);
-        size.setPadding(dp(20), dp(10), dp(20), dp(10));
-        TextView sizeName = text(tr("Size"), 16, Browse.INK, "sans-serif");
-        TextView sizeValue = text(Prefs.navSize() + " dp", 13, 0xff5b6b8a, "sans-serif");
+        size.setPadding(dp(16), dp(10), dp(16), dp(10));
+        TextView sizeName = text(tr("Size"), 16, PRIMARY, "sans-serif");
+        TextView sizeValue = text(Prefs.navSize() + " dp", 13, SECONDARY, "sans-serif");
         size.addView(sizeName);
         size.addView(sizeValue);
         SeekBar sizeBar = new SeekBar(this);
@@ -179,7 +200,7 @@ public class Settings extends Activity {
         if (w[0] + w[1] > 0) {
             section(l, "SSD");
             row(l, tr("Cache in RAM"), tr("Temporary videos and pictures of apps are not written to the SSD. Applies from the next app you open."), false, () -> !Prefs.safe(), () -> Prefs.safe(!Prefs.safe()));
-            TextView n = text(tr("Since Tinydroid was opened: {0} written to the SSD, {1} kept in RAM.", size(w[0]), size(w[1])), 13, 0xff5b6b8a, "sans-serif");
+            TextView n = text(tr("Since Tinydroid was opened: {0} written to the SSD, {1} kept in RAM.", size(w[0]), size(w[1])), 13, SECONDARY, "sans-serif");
             n.setPadding(dp(20), 0, dp(20), dp(8));
             l.addView(n);
         }
@@ -195,8 +216,8 @@ public class Settings extends Activity {
         infoRow(l, tr("Manufacturer"), Build.MANUFACTURER);
         infoRow(l, tr("Build number"), Build.DISPLAY);
         infoRow(l, tr("Security patch level"), Build.VERSION.SECURITY_PATCH);
-        TextView t = text(tr("Tinydroid is an Android compatibility layer on this computer, not a phone. The values above are what apps are told."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), dp(12), dp(20), dp(8));
+        TextView t = text(tr("Tinydroid is an Android compatibility layer on this computer, not a phone. The values above are what apps are told."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), dp(12), dp(20), dp(8));
         l.addView(t);
     }
 
@@ -219,8 +240,8 @@ public class Settings extends Activity {
     private void showStorage() {
         page = "storage";
         LinearLayout l = shell(tr("Storage"));
-        TextView wait = text(tr("Counting…"), 14, 0xff5b6b8a, "sans-serif");
-        wait.setPadding(dp(20), dp(16), dp(20), dp(8));
+        TextView wait = text(tr("Counting…"), 14, SECONDARY, "sans-serif");
+        wait.setPadding(dp(16), dp(16), dp(20), dp(8));
         l.addView(wait);
         new Thread(() -> {
             long apps = 0, data = 0;
@@ -236,8 +257,8 @@ public class Settings extends Activity {
                 infoRow(l, tr("Apps"), human(v[0]));
                 infoRow(l, tr("App data"), human(v[1]));
                 infoRow(l, tr("Shared storage"), human(v[2]));
-                TextView t = text(tr("Shared storage is the folder apps see as the phone's storage, including TinydroidSnapshots."), 13, 0xff5b6b8a, "sans-serif");
-                t.setPadding(dp(20), dp(12), dp(20), dp(8));
+                TextView t = text(tr("Shared storage is the folder apps see as the phone's storage, including TinydroidSnapshots."), 13, SECONDARY, "sans-serif");
+                t.setPadding(dp(16), dp(12), dp(20), dp(8));
                 l.addView(t);
             });
         }, "storage").start();
@@ -257,8 +278,8 @@ public class Settings extends Activity {
         for (Apps.App a : sortedApps()) {
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(dp(20), dp(10), dp(20), dp(10));
-            r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1f57c3), null, new ColorDrawable(-1)));
+            r.setPadding(dp(16), dp(10), dp(16), dp(10));
+            r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1a73e8), null, new ColorDrawable(-1)));
             ImageView iv = new ImageView(this);
             Bitmap b = a.icon();
             if (b != null) iv.setImageBitmap(b);
@@ -267,8 +288,8 @@ public class Settings extends Activity {
             c.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
             cp.setMarginStart(dp(16));
-            c.addView(text(a.label, 16, Browse.INK, "sans-serif"));
-            c.addView(text(a.pkg + (a.version.isEmpty() ? "" : " · " + a.version), 12, 0xff5b6b8a, "sans-serif"));
+            c.addView(text(a.label, 16, PRIMARY, "sans-serif"));
+            c.addView(text(a.pkg + (a.version.isEmpty() ? "" : " · " + a.version), 12, SECONDARY, "sans-serif"));
             r.addView(c, cp);
             r.setContentDescription(a.label);
             r.setOnClickListener(v -> { if (perms) showPermissions(a); else showApp(a); });
@@ -281,8 +302,8 @@ public class Settings extends Activity {
         LinearLayout l = shell(a.label);
         infoRow(l, tr("Package"), a.pkg);
         if (!a.version.isEmpty()) infoRow(l, tr("Version"), a.version);
-        TextView sizes = text(tr("Counting…"), 13, 0xff5b6b8a, "sans-serif");
-        sizes.setPadding(dp(20), dp(4), dp(20), dp(8));
+        TextView sizes = text(tr("Counting…"), 13, SECONDARY, "sans-serif");
+        sizes.setPadding(dp(16), dp(4), dp(20), dp(8));
         l.addView(sizes);
         new Thread(() -> {
             long data = treeSize(new File("/data/user/0", a.pkg)) + treeSize(new File("/data/user_de/0", a.pkg));
@@ -324,8 +345,8 @@ public class Settings extends Activity {
         infoRow(l, a.label, a.pkg);
         List<String> perms = Apps.permissions(a);
         if (perms.isEmpty()) {
-            TextView t = text(tr("This app asks for no permissions."), 14, 0xff5b6b8a, "sans-serif");
-            t.setPadding(dp(20), dp(16), dp(20), dp(8));
+            TextView t = text(tr("This app asks for no permissions."), 14, SECONDARY, "sans-serif");
+            t.setPadding(dp(16), dp(16), dp(20), dp(8));
             l.addView(t);
             return;
         }
@@ -336,30 +357,30 @@ public class Settings extends Activity {
                 () -> Apps.granted(a.pkg, perm),
                 () -> { if (dangerous) Apps.setGranted(a.pkg, perm, !Apps.granted(a.pkg, perm)); });
         }
-        TextView t = text(tr("A change applies the next time the app opens."), 13, 0xff5b6b8a, "sans-serif");
-        t.setPadding(dp(20), dp(12), dp(20), dp(8));
+        TextView t = text(tr("A change applies the next time the app opens."), 13, SECONDARY, "sans-serif");
+        t.setPadding(dp(16), dp(12), dp(20), dp(8));
         l.addView(t);
     }
 
     private static String size(long n) { return String.format(Locale.getDefault(), n < 10 << 20 ? "%.1f MB" : "%.0f MB", n / 1048576f); }
-    private void section(LinearLayout l, String s) { TextView t = text(s, 14, Browse.BLUE, "sans-serif-medium"); t.setPadding(dp(20), dp(16), dp(20), dp(4)); l.addView(t); }
+    private void section(LinearLayout l, String s) { TextView t = text(s, 14, ACCENT, "sans-serif-medium"); t.setPadding(dp(16), dp(16), dp(20), dp(4)); l.addView(t); }
     private interface Is { boolean on(); }
     /** A line to tap: a circle for one of several, a square for on and off. */
     private void row(LinearLayout l, String name, String about, boolean one, Is is, Runnable set) {
         LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(20), dp(10), dp(20), dp(10));
-        r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1f57c3), null, new ColorDrawable(-1)));
+        r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(16), dp(10), dp(16), dp(10));
+        r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1a73e8), null, new ColorDrawable(-1)));
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.addView(text(name, 16, Browse.INK, "sans-serif"));
-        c.addView(text(about, 13, 0xff5b6b8a, "sans-serif"));
+        c.addView(text(name, 16, PRIMARY, "sans-serif"));
+        c.addView(text(about, 14, SECONDARY, "sans-serif"));
         r.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
         View m = new View(this) {
             final Paint p = new Paint(1);
             @Override protected void onDraw(Canvas g) {
                 float x = getWidth() / 2f, y = getHeight() / 2f, k = dp(9), w = dp(2);
                 boolean on = is.on();
-                p.setColor(on ? Browse.BLUE : 0xff8a99b5);
+                p.setColor(on ? ACCENT : 0xff8a99b5);
                 p.setStyle(on && !one ? Paint.Style.FILL : Paint.Style.STROKE); p.setStrokeWidth(w);
                 if (one) g.drawCircle(x, y, k, p); else g.drawRoundRect(x - k, y - k, x + k, y + k, dp(3), dp(3), p);
                 p.setStyle(Paint.Style.FILL);
@@ -388,7 +409,7 @@ public class Settings extends Activity {
             p.setColor(0xffe4edfc); c.drawRoundRect(l, y - r, l + w, y + r, r, r, p);
             // there and back in four seconds
             float k = at / 1000000 % 4000 / 2000f, x = l + r + way * (k < 1 ? k : 2 - k);
-            p.setColor(Browse.BLUE); c.drawCircle(x, y, r, p);
+            p.setColor(ACCENT); c.drawCircle(x, y, r, p);
         }
     }
 }

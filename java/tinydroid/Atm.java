@@ -31,6 +31,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         boolean enters;
         /** What the one that starts it has told: pictures that go from one screen to the next. And who waits until this one is seen again below him */
         Bundle options; Act waits;
+        /** What the app asked for its transition: -1 nothing said, 0 no animation (overridePendingTransition(0,0) / ANIM_NONE), 1 a custom one */
+        int animAsk = -1;
     }
     /** It changes behind the lock of this object, but whoever starts or asks something may walk through it at any time: he sees it as it was when he began. */
     final java.util.concurrent.CopyOnWriteArrayList<Act> stack = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -459,6 +461,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         if (anew) for (Act a : new ArrayList<>(stack)) if (!a.finishing) { a.finishing = true; if (a != resumed) destroy(a); }
         Act a = new Act();
         a.info = info; a.intent = i; a.orient = info.screenOrientation; a.options = options;
+        if (options != null) { ActivityOptions x = ActivityOptions.fromBundle(options); if (x != null && x.getAnimationType() == ActivityOptions.ANIM_NONE) a.animAsk = 0; else if (x != null && x.getAnimationType() != ActivityOptions.ANIM_DEFAULT) a.animAsk = 1; }
         if (req >= 0) { a.to = of(to); a.req = req; a.who = who; }
         if ((f & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0) { Act s = of(to); if (s != null) { a.to = s.to; a.req = s.req; a.who = s.who; s.to = null; } }
         stack.add(a);
@@ -693,6 +696,10 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     // ---- from one screen to the next: while pictures go from here to there both are seen, and the one in front can be seen through ----
     private static Bundle scene(Bundle o) { if (o == null) return null; ActivityOptions x = ActivityOptions.fromBundle(o); return x != null && x.getAnimationType() == ActivityOptions.ANIM_SCENE_TRANSITION ? o : null; }
     public Bundle getActivityOptions(IBinder t) { Act a = of(t); if (a == null) return null; Bundle o = a.options; a.options = null; return o; }
+    /** Activity.overridePendingTransition: the app's own choice for how it arrives and leaves. 0,0 means no animation, and that is honoured (Wm). */
+    public void overridePendingTransition(IBinder t, String pkg, int enterAnim, int exitAnim) { Act a = of(t); if (a != null) a.animAsk = enterAnim == 0 && exitAnim == 0 ? 0 : 1; }
+    /** -1 nothing said, 0 no animation asked, 1 custom asked, for the window of this activity token. */
+    int animAsk(IBinder t) { Act a = of(t); return a == null ? -1 : a.animAsk; }
     public synchronized boolean convertToTranslucent(IBinder t, Bundle o) {
         Act a = of(t), under = null;
         if (a == null) return false;
