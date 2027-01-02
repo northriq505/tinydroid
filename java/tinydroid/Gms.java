@@ -91,6 +91,8 @@ final class Gms {
         com.google, Morphe's app.morphe, ReVanced's app.revanced. */
     static boolean accountType(String t) { return "com.google".equals(t) || "app.morphe".equals(t) || "app.revanced".equals(t); }
     static final String[] ACCOUNT_TYPES = { "com.google", "app.morphe", "app.revanced" };
+    /** The gms package of an account type's family. */
+    static String accountPkg(String t) { return "app.morphe".equals(t) ? "app.morphe.android.gms" : "app.revanced".equals(t) ? "app.revanced.android.gms" : GMS; }
     /** Is this service action microG's, under any family name? */
     static boolean serviceAction(String act) {
         if (act == null) return false;

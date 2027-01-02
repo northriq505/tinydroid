@@ -224,6 +224,7 @@ public abstract class Am extends IActivityManager.Stub {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
+            if (Gms.spoof(x.packageName)) Log.i("tinydroid", "gms service start action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
             ComponentName n = new ComponentName(x.packageName, x.name);
             synchronized (svcs) { if (!Pm.main(x.processName) && !Gms.spoof(x.packageName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
@@ -273,6 +274,7 @@ public abstract class Am extends IActivityManager.Stub {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return 0;
+            if (Gms.spoof(x.packageName)) Log.i("tinydroid", "gms service bind action=" + i.getAction() + " package=" + x.packageName + " class=" + x.name);
             ComponentName n = new ComponentName(x.packageName, x.name);
             Say said = null;
             Svc s; Bind b;
@@ -354,16 +356,22 @@ public abstract class Am extends IActivityManager.Stub {
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
         if (Store.ours(p.name)) h.provider = Store.provider(auth);
-        // microG's provider, run here in this process from the
-        // installed microG's own code, once per authority
+        // microG's provider, run here in this process, once per
+        // authority: the installed microG's own provider class when
+        // there is one, Tinydroid's built-in stub class otherwise.
+        // Both are made through Boot.provider, which attaches them
+        // with a package context built from the presented
+        // ApplicationInfo (real resources, Pm.pkg fix2), never with
+        // null resources; the direct stub is only a fallback.
         else if (Gms.spoof(p.packageName)) synchronized (gmsProviders) {
             h.provider = gmsProviders.get(auth);
             if (h.provider == null) {
-                // a real installed microG serves its own provider;
-                // with none installed Tinydroid's built-in one does
-                h.provider = Gms.installed() ? Boot.provider(p) : null;
+                h.provider = Boot.provider(p);
                 if (h.provider == null) h.provider = GmsProvider.make(p);
-                if (h.provider != null) gmsProviders.put(auth, h.provider);
+                if (h.provider != null) {
+                    gmsProviders.put(auth, h.provider);
+                    Log.i("tinydroid", "gms provider created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
+                } else Log.w("tinydroid", "gms provider could not be created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
             }
         }
         h.noReleaseNeeded = true;

@@ -164,18 +164,38 @@ public abstract class Pm extends IPackageManager.Stub {
             // pass signed-out; an installed microG presents its own
             p.mVersionCode = real == null ? 255070366 : real.code; p.mVersionName = real == null ? "25.50.70" : real.version;
             ApplicationInfo ai = p.applicationInfo;
-            ai.packageName = n; ai.processName = n; ai.uid = UID + 1; ai.targetSdkVersion = 30;
+            ai.packageName = n; ai.processName = n; ai.uid = UID + 1; ai.targetSdkVersion = 30; ai.minSdkVersion = 21;
             ai.nonLocalizedLabel = "vending".equals(Gms.role(n)) ? "microG Companion" : "gsf".equals(Gms.role(n)) ? "Google Services Framework" : "microG Services";
-            ai.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
+            ai.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE;
             ai.enabled = true;
             p.mSigningDetails = new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null);
-            place(ai, real == null ? "/system/app/" + n + ".apk" : real.file);
+            // With no microG installed the built-in stub still needs a
+            // source that exists: ActivityThread creates the service
+            // with a package context from sourceDir, and a made-up
+            // /system/app/<pkg>.apk left its resources null, which
+            // crashed handleCreateService on Resources.getLoaders()
+            // (Morphe, Tahap 7 fix1). The framework resources are real,
+            // and the stub classes live in Tinydroid's own dex on the
+            // boot classpath, so service/provider creation and
+            // createPackageContext all get a valid context.
+            place(ai, real == null ? "/system/framework/framework-res.apk" : real.file);
+            if (real == null) {
+                ai.theme = android.R.style.Theme_DeviceDefault;
+                ai.nativeLibraryRootDir = ai.nativeLibraryDir = "/system/lib64";
+                ai.splitSourceDirs = ai.splitPublicSourceDirs = null;
+            }
             if (behind != null && !behind.equals(n)) {
-                // the installed build's own Application class and data
-                // directories, so its services/providers run as itself
-                // even when asked for under another family's name
+                // the installed build's own Application class, splits,
+                // native libraries and data directories, so its
+                // services/providers run as itself even when asked for
+                // under another family's name
                 PackageParser.Package rp = pkg(behind);
-                if (rp != null) { ai.className = rp.applicationInfo.className; ai.metaData = rp.applicationInfo.metaData; ai.theme = rp.applicationInfo.theme; ai.icon = rp.applicationInfo.icon; }
+                if (rp != null) {
+                    ai.className = rp.applicationInfo.className; ai.metaData = rp.applicationInfo.metaData; ai.theme = rp.applicationInfo.theme; ai.icon = rp.applicationInfo.icon;
+                    ai.splitSourceDirs = rp.applicationInfo.splitSourceDirs; ai.splitPublicSourceDirs = rp.applicationInfo.splitPublicSourceDirs;
+                    ai.nativeLibraryDir = rp.applicationInfo.nativeLibraryDir; ai.nativeLibraryRootDir = rp.applicationInfo.nativeLibraryRootDir;
+                    p.splitCodePaths = rp.splitCodePaths; p.splitNames = rp.splitNames;
+                }
                 ai.dataDir = "/data/user/0/" + behind;
                 ai.credentialProtectedDataDir = ai.dataDir;
                 ai.deviceProtectedDataDir = "/data/user_de/0/" + behind;
@@ -296,7 +316,7 @@ public abstract class Pm extends IPackageManager.Stub {
         return p;
     }
     public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) { for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); if (Gms.on()) for (String n : Gms.ALL) if (Apps.find(n) == null && !n.equals(app.packageName)) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null) l.add(pi); } } else if (Gms.on()) for (String n : Gms.ALL) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null && !n.equals(app.packageName)) l.add(pi); } l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
-    public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+    public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); if (Gms.on()) for (String n : Gms.ALL) if (Apps.find(n) == null && (app == null || !n.equals(app.packageName))) { ApplicationInfo ai = getApplicationInfo(n, flags, 0); if (ai != null) l.add(ai); } l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
@@ -383,13 +403,16 @@ public abstract class Pm extends IPackageManager.Stub {
                 si.applicationInfo = getApplicationInfo(c.getPackageName(), 0, 0);
                 return si;
             }
-            return gmsService(c.getPackageName(), c.getClassName());
+            // no installed microG class by that name: Tinydroid's own
+            // stub service is what gets created, never a class that
+            // does not exist in any dex
+            return gmsService(c.getPackageName(), "tinydroid.GmsService");
         }
         return null;
     }
     private ServiceInfo gmsService(String pkg, String name) {
         ServiceInfo si = new ServiceInfo();
-        si.packageName = pkg; si.name = name; si.processName = pkg; si.exported = true; si.enabled = true;
+        si.packageName = pkg; si.name = name; si.processName = pkg; si.exported = true; si.enabled = true; si.directBootAware = true;
         si.applicationInfo = getApplicationInfo(pkg, 0, 0);
         return si;
     }
@@ -405,7 +428,7 @@ public abstract class Pm extends IPackageManager.Stub {
                 pi.applicationInfo = getApplicationInfo(c.getPackageName(), 0, 0);
                 return pi;
             }
-            return gmsProvider(c.getPackageName(), c.getClassName(), null);
+            return gmsProvider(c.getPackageName(), "tinydroid.GmsProvider", null);
         }
         return null;
     }
@@ -413,7 +436,7 @@ public abstract class Pm extends IPackageManager.Stub {
         ProviderInfo pi = new ProviderInfo();
         pi.packageName = pkg; pi.name = name; pi.processName = pkg;
         pi.authority = auth != null ? auth : pkg + ".chimera";
-        pi.exported = pi.enabled = true;
+        pi.exported = pi.enabled = true; pi.directBootAware = true;
         pi.applicationInfo = getApplicationInfo(pkg, 0, 0);
         return pi;
     }
@@ -437,7 +460,9 @@ public abstract class Pm extends IPackageManager.Stub {
                 pi.applicationInfo = getApplicationInfo(want, 0, 0);
                 return pi;
             }
-            return gmsProvider(want, "org.microg" + kind, auth);
+            // the built-in provider stub, a real Tinydroid class, so
+            // whoever instantiates it by name finds it in the dex
+            return gmsProvider(want, "tinydroid.GmsProvider", auth);
         }
         return Store.info(auth);
     }
@@ -644,7 +669,7 @@ public abstract class Pm extends IPackageManager.Stub {
     public ParceledListSlice queryIntentActivities(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(activities(i, type, flags)); }
     public ParceledListSlice queryIntentReceivers(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(receivers(i, type, flags)); }
     public ParceledListSlice queryIntentServices(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(services(i, type, flags)); }
-    public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } return new ParceledListSlice<>(l); }
+    public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } if (l.isEmpty() && Gms.spoof(i.getPackage())) { String role = Gms.role(i.getPackage()); String auth = "gsf".equals(role) ? i.getPackage() + ".gservices" : "gms".equals(role) ? i.getPackage() + ".chimera" : null; if (auth != null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = resolveContentProvider(auth, flags, user); if (r.providerInfo != null) { r.match = 0x108000; r.isDefault = true; l.add(r); } } } return new ParceledListSlice<>(l); }
     /** Whoever takes it. Several that are equally good: then it is the page that asks which one, by the name that it has on a phone */
     static final String WHICH = "com.android.internal.app.ResolverActivity";
     public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) {

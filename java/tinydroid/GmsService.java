@@ -6,6 +6,7 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
+import android.util.Log;
 
 /**
  * Tinydroid's built-in GMS service stub (Tahap 7 fix1): with no microG
@@ -17,16 +18,33 @@ import android.os.RemoteException;
  * is not Google Play services and contains no proprietary code; a
  * real installed microG is preferred whenever one is there, and
  * Google sign-in / fresh auth tokens still need it.
+ *
+ * The service is created by ActivityThread with a package context
+ * built from the presented ApplicationInfo, whose sourceDir is the
+ * framework resources when nothing is installed (Pm.pkg), so its
+ * resources are never null (fix2; fix1 presented a made-up APK path
+ * and creation crashed on Resources.getLoaders()).
  */
 public final class GmsService extends Service {
+    private IBinder binder;
+    public void onCreate() {
+        super.onCreate();
+        Log.i("tinydroid", "built-in gms service created package=" + getPackageName());
+    }
+    public int onStartCommand(Intent i, int flags, int startId) {
+        Log.i("tinydroid", "built-in gms service start package=" + getPackageName() + " action=" + (i == null ? null : i.getAction()));
+        return START_NOT_STICKY;
+    }
     public IBinder onBind(Intent i) {
         final String act = i == null ? "" : String.valueOf(i.getAction());
-        return new Binder() {
+        Log.i("tinydroid", "built-in gms service bind package=" + getPackageName() + " action=" + act);
+        if (binder == null) binder = new Binder() {
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
                 if (code == INTERFACE_TRANSACTION) { reply.writeString(act); return true; }
                 if (reply != null) reply.writeNoException();
                 return true;
             }
         };
+        return binder;
     }
 }

@@ -165,8 +165,11 @@ public abstract class Accounts extends IAccountManager.Stub {
     public AuthenticatorDescription[] getAuthenticatorTypes(int user) {
         ArrayList<AuthenticatorDescription> l = new ArrayList<>();
         for (Auth a : auths().values()) l.add(a.d);
-        if (Gms.on() && Gms.installed()) for (String t : Gms.ACCOUNT_TYPES) if (!auths().containsKey(t))
-            l.add(new AuthenticatorDescription(t, Gms.installed("gms"), 0, 0, 0, 0, false));
+        // the authenticator types exist with microG on even when no
+        // microG APK is installed (built-in layer); signing in still
+        // needs a real microG, see addAccount below
+        if (Gms.on()) for (String t : Gms.ACCOUNT_TYPES) if (!auths().containsKey(t))
+            l.add(new AuthenticatorDescription(t, Gms.installed() ? Gms.installed("gms") : Gms.accountPkg(t), 0, 0, 0, 0, false));
         return l.toArray(new AuthenticatorDescription[0]);
     }
 
@@ -306,6 +309,14 @@ public abstract class Accounts extends IAccountManager.Stub {
             Bundle b = new Bundle();
             b.putParcelable(AccountManager.KEY_INTENT, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(gms, g.main)));
             r.onResult(b);
+            return;
+        }
+        if (Gms.accountType(type) && Gms.on() && !Gms.pkg(me())) {
+            // no microG installed: signed-out use works through the
+            // built-in layer, but adding a Google account is real
+            // microG's work; say so instead of a bind failure
+            android.util.Log.i("tinydroid", "gms addAccount type=" + type + " needs an installed microG");
+            r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not installed");
             return;
         }
         new Talk(r, type, page, (s, k) -> s.addAccount(k, type, kind, want, caller(o)), null);
