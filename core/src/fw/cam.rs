@@ -57,9 +57,10 @@ struct Legacy {
     consumer: u32,
     /* callback buffers the app lent us, as globals, until filled */
     buffers: Vec<u32>,
+    frames: u64,
 }
 const OWNER_LEGACY: u32 = 3;
-const LEGACY_PARAMS: &str = "preview-size=854x480;preview-size-values=854x480,640x480,320x240;preview-format=yuv420sp;preview-format-values=yuv420sp,yuv420p,jpeg;preview-frame-rate=24;preview-frame-rate-values=24,15;preview-fps-range=15000,24000;preview-fps-range-values=(15000,24000),(24000,24000);picture-size=960x540;picture-size-values=960x540,640x480,320x240;picture-format=jpeg;picture-format-values=jpeg;jpeg-quality=90;jpeg-thumbnail-quality=90;jpeg-thumbnail-size=320x240;jpeg-thumbnail-size-values=320x240,0x0;focus-mode=auto;focus-mode-values=auto,fixed;flash-mode=off;flash-mode-values=off;white-balance=auto;white-balance-values=auto;scene-mode=auto;scene-mode-values=auto;effect=none;effect-values=none;antibanding=auto;antibanding-values=auto;exposure-compensation=0;exposure-compensation-step=1;min-exposure-compensation=0;max-exposure-compensation=0;zoom=0;max-zoom=0;zoom-ratios=100;smooth-zoom-supported=false;zoom-supported=false;video-stabilization-supported=false;auto-exposure-lock-supported=false;auto-white-balance-lock-supported=false;max-num-detected-faces-hw=0;max-num-detected-faces-sw=0;focal-length=4.0;horizontal-view-angle=60;vertical-view-angle=40;video-size=854x480;video-size-values=854x480,640x480,320x240;preferred-preview-size-for-video=854x480;max-num-focus-areas=0;max-num-metering-areas=0;focus-areas=(0,0,0,0,0);metering-areas=(0,0,0,0,0);rotation=0;gps-timestamp=0;video-frame-format=yuv420sp;recording-hint=false";
+const LEGACY_PARAMS: &str = "preview-size=640x480;preview-size-values=640x480,854x480,320x240;preview-format=yuv420sp;preview-format-values=yuv420sp,yuv420p,jpeg;preview-frame-rate=15;preview-frame-rate-values=15,24;preview-fps-range=15000,24000;preview-fps-range-values=(15000,24000),(15000,15000);picture-size=960x540;picture-size-values=960x540,640x480,320x240;picture-format=jpeg;picture-format-values=jpeg;jpeg-quality=90;jpeg-thumbnail-quality=90;jpeg-thumbnail-size=320x240;jpeg-thumbnail-size-values=320x240,0x0;focus-mode=auto;focus-mode-values=auto,fixed;flash-mode=off;flash-mode-values=off;white-balance=auto;white-balance-values=auto;scene-mode=auto;scene-mode-values=auto;effect=none;effect-values=none;antibanding=auto;antibanding-values=auto;exposure-compensation=0;exposure-compensation-step=1;min-exposure-compensation=0;max-exposure-compensation=0;zoom=0;max-zoom=0;zoom-ratios=100;smooth-zoom-supported=false;zoom-supported=false;video-stabilization-supported=false;auto-exposure-lock-supported=false;auto-white-balance-lock-supported=false;max-num-detected-faces-hw=0;max-num-detected-faces-sw=0;focal-length=4.0;horizontal-view-angle=60;vertical-view-angle=40;video-size=640x480;video-size-values=640x480,854x480,320x240;preferred-preview-size-for-video=640x480;max-num-focus-areas=0;max-num-metering-areas=0;focus-areas=(0,0,0,0,0);metering-areas=(0,0,0,0,0);rotation=0;gps-timestamp=0;video-frame-format=yuv420sp;recording-hint=false";
 fn legacy_merge(old: &str, new: &str) -> String {
     let mut kv: Vec<(String, String)> = old.split(';').filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     for e in new.split(';') {
@@ -77,7 +78,7 @@ fn legacy_size(params: &str) -> (i32, i32) {
             }
         }
     }
-    (854, 480)
+    (640, 480)
 }
 /// The frame as NV21 (Y, then V and U interleaved), centre-cropped and
 /// scaled to the preview size the app asked for.
@@ -125,6 +126,7 @@ fn legacy_frame(vm: &mut Vm, frame: &[u8]) {
         None => vm.arr_bytes(&vec![0u8; need]),
     };
     nv21(frame, w as usize, h as usize, dw, dh, vm.heap.bytes(buf));
+    if let Some(l) = &mut vm.ext.fw.cam.legacy { l.frames += 1; if l.frames % 150 == 1 { let n = l.frames; vm.log(4, "cam", &format!("legacy callback frames {n} at {dw}x{dh}")); } }
     // CAMERA_MSG_PREVIEW_FRAME; the weak reference goes first, as the
     // framework's postEventFromNative expects
     let looper = vm.ext.fw.main_looper;
@@ -352,7 +354,7 @@ const KEYS: &[(&str, i32)] = &[
     ("android.scaler.availableStreamConfigurations", 1), ("android.scaler.availableMinFrameDurations", 3),
     ("android.scaler.availableStallDurations", 3), ("android.scaler.croppingType", 0),
     ("android.scaler.availableRotateAndCropModes", 1),
-    ("android.sensor.info.activeArraySize", 1), ("android.sensor.info.sensitivityRange", 1),
+    ("android.sensor.info.activeArraySize", 1), ("android.sensor.info.preCorrectionActiveArraySize", 1), ("android.sensor.info.sensitivityRange", 1),
     ("android.sensor.info.colorFilterArrangement", 0), ("android.sensor.info.exposureTimeRange", 3),
     ("android.sensor.info.maxFrameDuration", 3), ("android.sensor.info.physicalSize", 2),
     ("android.sensor.info.pixelArraySize", 1), ("android.sensor.info.whiteLevel", 1),
@@ -424,7 +426,7 @@ fn legacy_attach(vm: &mut Vm, h: i64) {
         let surf = unsafe { &*(h as usize as *const SurfRc) }.clone();
         vm.ext.fw.cam.next_id += 1;
         id = vm.ext.fw.cam.next_id;
-        let (w, hh) = vm.ext.fw.cam.legacy.as_ref().map_or((854, 480), |l| (l.w, l.h));
+        let (w, hh) = vm.ext.fw.cam.legacy.as_ref().map_or((640, 480), |l| (l.w.min(640), l.h.min(480)));
         vm.ext.fw.cam.consumers.push(Consumer { id, surf, w, h: hh, fmt: PRIVATE, once: false });
     }
     if let Some(l) = &mut vm.ext.fw.cam.legacy { l.consumer = id; }
@@ -446,7 +448,7 @@ pub fn register(n: &mut Nats) {
         if !vm.host.has_cam() || a.i(2) != 0 { return Ok(1); }
         legacy_close(vm);
         let peer = vm.global(a.r(1));
-        vm.ext.fw.cam.legacy = Some(Legacy { peer, params: LEGACY_PARAMS.into(), w: 854, h: 480, previewing: false, flag: 0, consumer: 0, buffers: vec![] });
+        vm.ext.fw.cam.legacy = Some(Legacy { peer, params: LEGACY_PARAMS.into(), w: 640, h: 480, previewing: false, flag: 0, consumer: 0, buffers: vec![], frames: 0 });
         vm.ext.fw.cam.owners.insert(OWNER_LEGACY);
         vm.ext.fw.cam.dead = false;
         follow(vm);
@@ -463,7 +465,15 @@ pub fn register(n: &mut Nats) {
     for name in ["_stopPreview", "stopPreview"] {
         n.n(name, |vm, _| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.previewing = false; } Ok(0) });
     }
-    n.n("setPreviewCallbackFlag", |vm, a| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.flag = a.i(1); } Ok(0) });
+    n.n("setPreviewCallbackFlag", |vm, a| { if let Some(l) = &mut vm.ext.fw.cam.legacy { l.flag = a.i(1); } vm.log(4, "cam", &format!("legacy callback flag {}", a.i(1))); Ok(0) });
+    // Camera.setHasPreviewCallback(has, manualBuffers): WhatsApp's VoIP
+    // capture registers its callback through this hidden method, not
+    // setPreviewCallbackFlag. Missing, it was a silent no-op, flag stayed
+    // 0, and no NV21 frame ever reached the encoder: local preview (a
+    // texture) showed, the far end saw nothing.
+    for name in ["setHasPreviewCallback", "_setHasPreviewCallback", "native_setHasPreviewCallback"] {
+        n.n(name, |vm, a| { let on = a.z(1); if let Some(l) = &mut vm.ext.fw.cam.legacy { l.flag = if on { 1 } else { 0 }; } vm.log(4, "cam", &format!("legacy has-preview-callback {on}")); Ok(0) });
+    }
     for name in ["addCallbackBuffer", "_addCallbackBuffer", "native_addCallbackBuffer"] {
         n.n(name, |vm, a| {
             if a.r(1) != 0 { let g = vm.global(a.r(1)); if let Some(l) = &mut vm.ext.fw.cam.legacy { if l.buffers.len() < 8 { l.buffers.push(g); return Ok(0); } } vm.drop_global(g); }
@@ -601,7 +611,7 @@ pub fn register(n: &mut Nats) {
         // (tag, ptr)
         match vm.ext.fw.cam.meta.get(&a.j(1)).and_then(|m| m.values.get(&a.i(0))) {
             Some(v) => { let v = v.clone(); Ok(vm.arr_bytes(&v) as u64) }
-            None => Ok(0),
+            None => { if let Some(name) = name_of(a.i(0)) { vm.log(4, "cam", &format!("metadata miss {name}")); } Ok(0) }
         }
     });
     n.n("nativeWriteValues", |vm, a| {
@@ -683,7 +693,7 @@ mod tests {
     }
     #[test]
     fn legacy_params_and_nv21() {
-        assert_eq!(legacy_size(LEGACY_PARAMS), (854, 480));
+        assert_eq!(legacy_size(LEGACY_PARAMS), (640, 480));
         let m = legacy_merge(LEGACY_PARAMS, "preview-size=640x480;preview-format=yuv420sp");
         assert_eq!(legacy_size(&m), (640, 480));
         assert!(m.contains("picture-size=960x540"));

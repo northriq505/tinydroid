@@ -250,6 +250,22 @@ public final class Cam extends Activity {
         m.set(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES, new int[] { CameraCharacteristics.TONEMAP_MODE_FAST });
         m.set(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS, 0);
         m.set(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, new int[] { CameraCharacteristics.COLOR_CORRECTION_ABERRATION_MODE_OFF });
+        // WhatsApp's in-chat camera (OneCamera, Camera2) reads these and
+        // dies with an NPE on a null one ("Can't start camera"); a real
+        // phone always reports them, so report honest fixed values.
+        m.set(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, new Range<>(1.0f, 1.0f));
+        m.set(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES, new int[] { CameraCharacteristics.CONTROL_AE_ANTIBANDING_MODE_AUTO });
+        m.set(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE, new Range<>(100, 100));
+        m.set(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE, new Rect(0, 0, 960, 540));
+        m.set(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT, CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB);
+        m.set(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL, 1023);
+        m.set(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN, new android.hardware.camera2.params.BlackLevelPattern(new int[] { 64, 64, 64, 64 }));
+        m.set(CameraCharacteristics.SENSOR_OPTICAL_BLACK_REGIONS, new Rect[] { new Rect(0, 0, 0, 0) });
+        m.set(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY, 800);
+        m.set(CameraCharacteristics.LENS_INFO_SHADING_MAP_SIZE, new Size(1, 1));
+        m.set(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES, new int[] { CameraCharacteristics.SCALER_ROTATE_AND_CROP_NONE });
+        m.set(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES, new int[] { CameraCharacteristics.STATISTICS_OIS_DATA_MODE_OFF });
+        m.set(CameraCharacteristics.INFO_VERSION, "1.0");
         return m;
     }
     private static long[] toLongs(ArrayList<Long> l) { long[] r = new long[l.size()]; for (int i = 0; i < r.length; i++) r[i] = l.get(i); return r; }
