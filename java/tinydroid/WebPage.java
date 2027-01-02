@@ -115,6 +115,11 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         + "if(globalThis.navigation)navigation.addEventListener('navigate',e=>{const u=e.destination.url;if(e.cancelable&&!/^(https?|file|data|about|blob|javascript|filesystem|chrome-error|chrome|edge):/i.test(u)){e.preventDefault();say('x'+(e.userInitiated?1:0)+(window===top?1:0)+u)}});"
         // without a doctype the body is as high as the window at least: what counts is what lies in it
         + "const inner=(e,b)=>{const r=document.createRange(),c=getComputedStyle(b);r.selectNodeContents(b);return Math.max(0,r.getBoundingClientRect().bottom-e.getBoundingClientRect().top)+(parseFloat(c.paddingBottom)||0)+(parseFloat(c.marginBottom)||0)};"
+        // what a press and a key do in the page, by kind and length only: never what was typed, never where it goes beyond the form line below
+        + "const kind=e=>{const t=e.target;return (t.tagName||'?')+(t.type?'/'+t.type:'')},len=e=>{const t=e.target;return t&&typeof t.value=='string'?t.value.length:-1};"
+        + "addEventListener('click',e=>{try{const a=document.activeElement;say('c'+kind(e)+' trusted='+(e.isTrusted?1:0)+' focus='+(document.hasFocus()?1:0)+' shown='+document.visibilityState+' active='+((a&&a.tagName)||'-')+' len='+len(e))}catch(x){}},true);"
+        + "addEventListener('input',e=>{try{say('i'+kind(e)+' len='+len(e)+' trusted='+(e.isTrusted?1:0))}catch(x){}},true);"
+        + "addEventListener('keydown',e=>{try{if(e.key=='Enter')say('k'+kind(e)+' len='+len(e)+' trusted='+(e.isTrusted?1:0))}catch(x){}},true);"
         + "addEventListener('submit',e=>{try{const f=e.target,a=new URL(f.action||location.href,location.href);say('u'+(f.method||'get')+' '+a.origin+a.pathname)}catch(x){}},true);"
         + "if(window!==top)return;const title=()=>{const n=document.title;if(n!==t){t=n;say('t'+n)}},size=()=>{const e=document.documentElement,b=document.body,n=e?Math.ceil(document.compatMode=='BackCompat'&&b?inner(e,b):Math.max(b?b.scrollHeight:0,e.getBoundingClientRect().height)):0;if(n!=h){h=n;say('h'+n+' '+(e?e.scrollHeight:0))}};"
         + "let due=0;addEventListener('scroll',()=>{if(!due){due=1;requestAnimationFrame(()=>{due=0;const n=Math.round(scrollX)+' '+Math.round(scrollY);if(n!=y){y=n;say('s'+n)}})}},{capture:true,passive:true});"
@@ -363,6 +368,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             case "Page.fileChooserOpened": choose(a); break;
             case "Runtime.bindingCalled": if (a.getString("name").equals("tinydroid_say")) told(a.getString("payload")); else if (glue != null && a.getString("name").equals(glue.word)) glue.heard(a.getString("payload"), a.getInt("executionContextId")); break;
             case "Runtime.consoleAPICalled": console(a); break;
+            case "Runtime.exceptionThrown": thrown(a); break;
             case "Network.requestWillBeSent": net(a, "request"); break;
             case "Network.responseReceived": net(a, "response"); break;
             case "Network.loadingFailed": net(a, "failed"); break;
@@ -396,6 +402,9 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         switch (t.charAt(0)) {
             case 'f': field(r.isEmpty() ? null : r); break;
             case 'u': Log.w("tinydroid", "web form submit " + r); break;
+            case 'c': Log.w("tinydroid", "web click " + r); break;
+            case 'i': Log.w("tinydroid", "web input " + r); break;
+            case 'k': Log.w("tinydroid", "web enter " + r); break;
             case 'x': { String u = r.substring(2); if (u.equals(sent) && SystemClock.uptimeMillis() < when + 1000) break; sent = u; when = SystemClock.uptimeMillis(); ask(u, r.charAt(1) == '1', false, r.charAt(0) == '1', null, "GET", null); break; }
             case 't': if (sick || r.equals(title)) break; title = r.isEmpty() ? url : r; if (!r.isEmpty()) soon(() -> { if (cc != null) cc.onReceivedTitle(v, r); }); break;
             case 'h': { int i = r.indexOf(' '); tall = Integer.parseInt(r.substring(0, i)); all = Integer.parseInt(r.substring(i + 1)); ViewGroup.LayoutParams l = v.getLayoutParams(); if ((free || l != null && l.height == -2) && !runs()) v.requestLayout(); break; }
@@ -713,6 +722,16 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         if (k == ConsoleMessage.MessageLevel.ERROR || k == ConsoleMessage.MessageLevel.WARNING) Log.w("tinydroid", "web console " + k + " " + clean(b.toString()) + " " + where(src));
         if (cc != null) cc.onConsoleMessage(new ConsoleMessage(b.toString(), src, line, k));
     }
+    /** An error nobody in the page caught: as Android's WebView tells it, through the console. Without this a page can fail in silence. */
+    private void thrown(JSONObject a) {
+        JSONObject e = a.optJSONObject("exceptionDetails");
+        if (e == null) return;
+        JSONObject x = e.optJSONObject("exception");
+        String b = x == null ? e.optString("text") : x.optString("description", e.optString("text"));
+        String src = e.optString("url", url);
+        Log.w("tinydroid", "web exception " + clean(b) + " " + where(src));
+        if (cc != null) cc.onConsoleMessage(new ConsoleMessage(b, src, e.optInt("lineNumber") + 1, ConsoleMessage.MessageLevel.ERROR));
+    }
     /** The page wants a file. What the app gives is copied to where the engine can read it. */
     private void choose(JSONObject a) {
         int id = a.optInt("backendNodeId");
@@ -935,6 +954,8 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             int k = y >= 'A' && y <= 'Z' || y >= '0' && y <= '9' || y == ' ' ? y : 0;
             String w = y >= 'A' && y <= 'Z' ? "Key" + y : y >= '0' && y <= '9' ? "Digit" + y : y == ' ' ? "Space" : null;
             say("Input.dispatchKeyEvent", o("type", "keyDown", "text", "" + x, "unmodifiedText", "" + x, "key", "" + x, "code", w, "windowsVirtualKeyCode", k), null);
+            // a real key also makes the character: pages that keep their own copy of a field wait for keypress/input, not only for the text to appear
+            say("Input.dispatchKeyEvent", o("type", "char", "text", "" + x, "unmodifiedText", "" + x, "key", "" + x, "code", w, "windowsVirtualKeyCode", k), null);
             say("Input.dispatchKeyEvent", o("type", "keyUp", "key", "" + x, "code", w, "windowsVirtualKeyCode", k), null);
         }
     }
@@ -948,6 +969,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         String e = NAMES[i / 2];
         int m = ((meta & KeyEvent.META_ALT_ON) != 0 ? 1 : 0) | ((meta & KeyEvent.META_CTRL_ON) != 0 ? 2 : 0) | ((meta & KeyEvent.META_SHIFT_ON) != 0 ? 8 : 0);
         say("Input.dispatchKeyEvent", o("type", on ? e.equals("Enter") ? "keyDown" : "rawKeyDown" : "keyUp", "key", e, "code", e, "windowsVirtualKeyCode", KEYS[i + 1], "modifiers", m, "text", on && e.equals("Enter") ? "\r" : null), null);
+        if (on && e.equals("Enter")) say("Input.dispatchKeyEvent", o("type", "char", "key", e, "code", e, "windowsVirtualKeyCode", KEYS[i + 1], "modifiers", m, "text", "\r", "unmodifiedText", "\r"), null);
     }
     public boolean dispatchKeyEvent(KeyEvent e) { return p.super_dispatchKeyEvent(e); }
     public boolean onKeyDown(int k, KeyEvent e) {
