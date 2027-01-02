@@ -187,6 +187,20 @@ that begin with java, host, lang, apps or tools are complete.
       Copyright (C) 2005-2020 The Android Open Source Project
     Licence: [Apache-2.0]
 
+  Android Open Source Project, Quick Settings and Settings look and movement (Tahap 6 fix2):
+    dimensions of frameworks/base/packages/SystemUI/res/values/dimens.xml on Android 11
+    (qs_panel_padding 16dp, qs_tile_height 88dp, qs_tile_icon_size 28dp, qs_tile_text_size
+    12sp, qs_brightness_margin_bottom 16dp), the animation curves of its
+    animation/Interpolators.java (FAST_OUT_SLOW_IN, FAST_OUT_LINEAR_IN) and the 0.6 s
+    fling length of its FlingAnimationUtils, followed in java/tinydroid/Shade.java; and
+    AOSP Settings' text colours, accent, row padding and 300 ms page movement, followed
+    in apps/home Settings.java; and the same curves and the activity/dialog durations
+    of Android 11 window transitions, followed for every app's windows in
+    java/tinydroid/Wm.java. Values followed, code written for Tinydroid; neither the
+    SystemUI nor the Settings APK is included.
+      Copyright (C) 2006-2020 The Android Open Source Project
+    Licence: [Apache-2.0]
+
   Android Open Source Project, Quick Settings and Settings icons (Tahap 6): the framework's own
     ic_qs_bluetooth, ic_qs_auto_rotate, ic_qs_airplane and ic_wifi_signal_4 of the guest
     framework-res, shown by java/tinydroid/Shade.java, with the sun of

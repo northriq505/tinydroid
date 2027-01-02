@@ -1,5 +1,6 @@
 package tinydroid;
 
+import android.animation.ValueAnimator;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -7,11 +8,23 @@ import android.os.*;
 import android.util.Log;
 import android.util.MergedConfiguration;
 import android.view.*;
+import android.view.animation.PathInterpolator;
 import java.util.ArrayList;
 
 import static tinydroid.Sys.tr;
 
-/** Window manager: a list of windows, front last, in one process. */
+/**
+ * Window manager: a list of windows, front last, in one process.
+ *
+ * Tahap 6 fix2: window movement for every app, present and future, lives
+ * here and not in any app: when a window first draws, and when it goes,
+ * its surface is moved and faded with AOSP Android 11's curves
+ * (SystemUI Interpolators FAST_OUT_SLOW_IN / FAST_OUT_LINEAR_IN) and
+ * durations (300 ms activity, 200 ms dialog/popup/toast). An app that
+ * asked for no animation (overridePendingTransition(0,0), ANIM_NONE)
+ * gets none; fullscreen landscape (games) is left alone. Only surface
+ * position and alpha move, so the frame cost is one transaction a frame.
+ */
 public abstract class Wm extends IWindowManager.Stub {
     private static Wm me;
     static Wm get() { if (me == null) me = Sys.implement(Wm.class); return me; }
@@ -19,6 +32,7 @@ public abstract class Wm extends IWindowManager.Stub {
     static class Win {
         IWindow client; Id id; WindowManager.LayoutParams a; Win parent; InputChannel in; SurfaceControl sc; final Rect frame = new Rect(); final android.graphics.Point told = new android.graphics.Point(); int reqW, reqH, vis = View.GONE, order, rank; boolean drawn; Splash splash; InsetsState wants; IBinder app; /* the display of the app that it lies on, if not on the screen */ Boards.Board on;
         boolean shown() { return sc != null && vis == View.VISIBLE && (parent == null || parent.shown()); }
+        float animA = 1f, animX, animY; boolean entered; ValueAnimator anim;
         int z() { return parent == null ? rank * 100 : parent.z() + sub(a.type); }
     }
     /** What a window is called by others: transitions of views ask whether two of them are in the same one. */
@@ -108,12 +122,85 @@ public abstract class Wm extends IWindowManager.Stub {
     private void place(Win w) {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             if (w.sc != null) {
-                t.setLayer(w.sc, w.z()).setPosition(w.sc, w.frame.left, w.frame.top).setBufferSize(w.sc, w.frame.width(), w.frame.height()).setAlpha(w.sc, w.a.alpha).setSecure(w.sc, (w.a.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+                t.setLayer(w.sc, w.z()).setPosition(w.sc, w.frame.left + w.animX, w.frame.top + w.animY).setBufferSize(w.sc, w.frame.width(), w.frame.height()).setAlpha(w.sc, w.a.alpha * w.animA).setSecure(w.sc, (w.a.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
                 if (w.vis == View.VISIBLE && (w.parent == null || w.parent.vis == View.VISIBLE)) t.show(w.sc); else t.hide(w.sc);
             }
             dim(t);
             t.apply();
         }
+    }
+    private static final PathInterpolator FAST_OUT_SLOW_IN = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
+    private static final PathInterpolator FAST_OUT_LINEAR_IN = new PathInterpolator(0.4f, 0f, 1f, 1f);
+    private int dp(float v) { return Math.round(v * Sys.display()[2] / 160f); }
+    /** Windows that move themselves or must not move: the shade and nav (overlay), the keyboard, the wallpaper, the status bar. */
+    private boolean still(Win w) {
+        int t = w.a.type;
+        if (w.on != null || t == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY || t == WindowManager.LayoutParams.TYPE_INPUT_METHOD
+            || t == WindowManager.LayoutParams.TYPE_WALLPAPER || t == WindowManager.LayoutParams.TYPE_STATUS_BAR) return true;
+        // a fullscreen landscape window is a game or a film: no movement over it
+        int[] d = Sys.display();
+        if (t < 1000 && d[0] > d[1] && w.frame.width() >= d[0] && w.frame.height() >= d[1]) return true;
+        return Atm.get().animAsk(w.a.token) == 0;
+    }
+    /** A window has drawn itself for the first time: it arrives. */
+    void enter(Win w) {
+        if (w.entered || w.sc == null || still(w)) { w.entered = true; return; }
+        w.entered = true;
+        boolean base = w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
+        boolean dialog = w.parent != null || w.a.type == WindowManager.LayoutParams.TYPE_APPLICATION_PANEL || w.a.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL;
+        if (!base && !dialog && w.a.type != WindowManager.LayoutParams.TYPE_TOAST && w.a.type >= 1000) return;
+        float fromX = 0, fromY = 0;
+        if (base) {
+            // forward to a new activity slides in from the right; a first window rises and fades
+            boolean forward = false;
+            for (Win x : wins) if (x != w && x.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && x.shown()) forward = true;
+            if (forward) fromX = w.frame.width() * 0.25f; else fromY = dp(32);
+        } else if (dialog) fromY = dp(16);
+        animate(w, 0f, 1f, fromX, 0, fromY, 0, base ? 300 : 200, FAST_OUT_SLOW_IN, null);
+    }
+    /** A window is going: its surface leaves, then `done` takes it away for good. */
+    void exit(Win w, Runnable done) {
+        if (w.sc == null || !w.drawn || still(w)) { done.run(); return; }
+        boolean base = w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
+        boolean dialog = w.parent != null || w.a.type == WindowManager.LayoutParams.TYPE_APPLICATION_PANEL || w.a.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL;
+        if (!base && !dialog && w.a.type != WindowManager.LayoutParams.TYPE_TOAST) { done.run(); return; }
+        SurfaceControl sc = w.sc;
+        Rect frame = new Rect(w.frame);
+        float toX = base ? -frame.width() * 0.15f : 0, toY = dialog ? dp(16) : 0;
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(base ? 250 : 200);
+        a.setInterpolator(FAST_OUT_LINEAR_IN);
+        a.addUpdateListener(x -> {
+            float f = (Float) x.getAnimatedValue();
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                t.setPosition(sc, frame.left + toX * f, frame.top + toY * f).setAlpha(sc, w.a.alpha * (1f - f)).show(sc).apply();
+            } catch (RuntimeException e) { }
+        });
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator x) { done.run(); }
+        });
+        a.start();
+    }
+    private void animate(Win w, float fromA, float toA, float fromX, float toX, float fromY, float toY, long dur, PathInterpolator curve, Runnable done) {
+        if (w.anim != null) w.anim.cancel();
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        w.anim = a;
+        a.setDuration(dur);
+        a.setInterpolator(curve);
+        a.addUpdateListener(x -> {
+            float f = (Float) x.getAnimatedValue();
+            w.animA = fromA + (toA - fromA) * f;
+            w.animX = fromX + (toX - fromX) * f;
+            w.animY = fromY + (toY - fromY) * f;
+            place(w);
+        });
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator x) {
+                if (w.anim == x) { w.anim = null; w.animA = toA; w.animX = toX; w.animY = toY; place(w); }
+                if (done != null) done.run();
+            }
+        });
+        a.start();
     }
     private SurfaceControl dimmer; private boolean dimmed;
     /** What lies behind the topmost window that wants it gets darker. */
@@ -720,7 +807,8 @@ public abstract class Wm extends IWindowManager.Stub {
             for (Win k : new ArrayList<>(l)) if (k.parent == w) remove(k.client);
             l.remove(w);
             if (w.splash != null) w.splash.end();
-            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { if (w.sc != null) t.remove(w.sc); wm.dim(t); t.apply(); }
+            SurfaceControl gone = w.sc;
+            wm.exit(w, () -> { try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { if (gone != null) t.remove(gone); wm.dim(t); t.apply(); } catch (RuntimeException e) { } });
             w.sc = null;
             if (wm.touch == w) wm.touch = null;
             if (wm.fingerWin == w) { wm.digits.clear(); wm.fingerWin = null; }
@@ -755,7 +843,12 @@ public abstract class Wm extends IWindowManager.Stub {
                 out.copyFrom(w.sc, "relayout");
             } else {
                 if (w.splash != null) w.splash.end();
-                if (w.sc != null) { bare(w); res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED; }
+                if (w.sc != null) {
+                    SurfaceControl gone = w.sc;
+                    wm.exit(w, () -> { try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(gone); t.remove(gone); t.apply(); } catch (RuntimeException e) { } });
+                    w.sc = null; w.entered = false; w.drawn = false;
+                    res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED;
+                }
                 out.release();
             }
             wm.place(w);
@@ -773,7 +866,7 @@ public abstract class Wm extends IWindowManager.Stub {
             if (w == wm.focus) wm.appearance(w);
             return res;
         }
-        public void finishDrawing(IWindow c, SurfaceControl.Transaction t) { Win w = wm.of(c); if (w == null || w.on != null) return; if (Atm.get().front(owner(w))) Sys.host("seen"); Atm.get().drawn(owner(w)); if (!w.drawn) { w.drawn = true; if (w.splash != null) w.splash.end(); Sys.host("drawn " + w.a.getTitle()); } }
+        public void finishDrawing(IWindow c, SurfaceControl.Transaction t) { Win w = wm.of(c); if (w == null || w.on != null) return; if (Atm.get().front(owner(w))) Sys.host("seen"); Atm.get().drawn(owner(w)); if (!w.drawn) { w.drawn = true; if (w.splash != null) w.splash.end(); Sys.host("drawn " + w.a.getTitle()); wm.enter(w); } }
         public void insetsModified(IWindow c, InsetsState s) { Win w = wm.of(c); if (w == null) return; w.wants = new InsetsState(s, true); if (w == wm.holder) wm.hideBar(!s.getSourceOrDefaultVisibility(InsetsState.ITYPE_STATUS_BAR)); }
         public void getDisplayFrame(IWindow c, Rect r) { r.set(wm.screen(wm.of(c))); }
         public boolean getInTouchMode() { return wm.fingers; }
