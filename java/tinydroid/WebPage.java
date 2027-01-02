@@ -166,7 +166,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         for (Class<?> k = x.getClass(); k != null && k != base; k = k.getSuperclass()) for (java.lang.reflect.Method m : k.getDeclaredMethods()) if (m.getName().equals(name)) return true;
         return false;
     }
-    private int cw, ch; private float ds = 1;
+    private int cw, ch; private float ds = 1; private String saidAgent;
     /** So high can a piece be (points); is there one; where the page has been told to begin with it, and where the picture that is there begins (both as the page counts) */
     private static final int PIECE = 4096;
     private boolean tower; private int from; private float base;
@@ -234,10 +234,18 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     void agent() {
         String a = s.agent(), full = WebEngine.version(), v1 = full.substring(0, Math.max(0, full.indexOf('.')));
         JSONObject meta = !a.contains("Chrome/" + v1 + ".") ? null : o("platform", "Android", "platformVersion", Build.VERSION.RELEASE + ".0.0", "architecture", "", "model", Build.MODEL, "mobile", true, "bitness", "", "wow64", false,
-            "brands", l(o("brand", "Android WebView", "version", v1), o("brand", "Chromium", "version", v1), o("brand", "Not/A)Brand", "version", "8")),
-            "fullVersionList", l(o("brand", "Android WebView", "version", full), o("brand", "Chromium", "version", full), o("brand", "Not/A)Brand", "version", "8.0.0.0")));
+            "brands", l(o("brand", "Google Chrome", "version", v1), o("brand", "Chromium", "version", v1), o("brand", "Not/A)Brand", "version", "8")),
+            "fullVersionList", l(o("brand", "Google Chrome", "version", full), o("brand", "Chromium", "version", full), o("brand", "Not/A)Brand", "version", "8.0.0.0")));
         String lang = v.getResources().getConfiguration().getLocales().toLanguageTags();
-        if (ready) say("Emulation.setUserAgentOverride", o("userAgent", a, "acceptLanguage", lang, "platform", "Linux aarch64", "userAgentMetadata", meta), null);
+        if (ready) {
+            // a user agent is no secret, and sign-in pages that refuse a browser can only be judged by the one they saw
+            if (!a.equals(saidAgent)) { saidAgent = a; Log.w("tinydroid", "web user agent: " + a); }
+            say("Emulation.setUserAgentOverride", o("userAgent", a, "acceptLanguage", lang, "platform", "Linux aarch64", "userAgentMetadata", meta), null);
+            // as Android's WebView does: the page is told which app it is in
+            String pkg = v.getContext().getPackageName();
+            say("Network.enable", null, null);
+            say("Network.setExtraHTTPHeaders", o("headers", o("X-Requested-With", pkg)), null);
+        }
     }
     void scripts(boolean on) { if (ready) say("Emulation.setScriptExecutionDisabled", o("value", !on), null); }
 
