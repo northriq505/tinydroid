@@ -4,8 +4,10 @@ import android.content.pm.Signature;
 
 /**
  * microG support (Tahap 7). microG itself is not bundled: Ariq installs
- * GmsCore (com.google.android.gms), its Companion (com.android.vending)
- * and GSF (com.google.android.gsf) himself, like any other app. What
+ * GmsCore, its Companion and GSF himself, like any other app, under
+ * Google's names or a renamed build's (app.morphe.android.gms,
+ * app.revanced.android.gms and their kin); whichever is installed
+ * answers for whichever name an app asks for. What
  * Tinydroid adds, only for an app whose profile turns microG on, is what
  * a microG ROM adds: those packages stay visible to the app even when it
  * targets Android 11+ package visibility, and an installed microG
@@ -26,13 +28,76 @@ import android.content.pm.Signature;
  */
 final class Gms {
     static final String GMS = "com.google.android.gms", GSF = "com.google.android.gsf", VENDING = "com.android.vending";
-    static boolean pkg(String n) { return GMS.equals(n) || GSF.equals(n) || VENDING.equals(n); }
+    // Renamed microG builds (fix1): Morphe and ReVanced ship microG under
+    // their own package names, and their apps look for those names, not
+    // Google's. A family is a prefix; a role is gms, gsf or vending.
+    // Whichever family is installed answers for whichever family an app
+    // asks for, so Morphe finds an installed ReVanced microG (and the
+    // other way round) without a second download. Presentation only:
+    // no code is invented, the installed microG is what runs.
+    private static final String[] FAMILY = { "com.google.android", "app.morphe.android", "app.revanced.android" };
+    private static final String[] ROLE = { "gms", "gsf", "vending" };
+    static final String[] ALL = build();
+    private static String[] build() {
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        l.add(GMS); l.add(GSF); l.add(VENDING);
+        for (String f : FAMILY) for (String r : ROLE) { String n = f + "." + r; if (!l.contains(n)) l.add(n); }
+        return l.toArray(new String[0]);
+    }
+    /** The role of a microG package name, or null if it is not one. */
+    static String role(String n) {
+        if (n == null) return null;
+        if (VENDING.equals(n)) return "vending";
+        for (String f : FAMILY) for (String r : ROLE) if (n.equals(f + "." + r)) return r;
+        return null;
+    }
+    static boolean pkg(String n) { return role(n) != null; }
     /** The profile of the running app asks for microG. */
     static boolean on() { return Prefs.gms(); }
-    /** microG is really installed (not merely presented). */
-    static boolean installed() { return Apps.find(GMS) != null; }
-    /** May this package present Google's signature to the running app? */
-    static boolean spoof(String n) { return on() && pkg(n) && (installed() || Apps.find(n) != null); }
+    /** The installed microG of this role, whichever family it is. */
+    static String installed(String role) {
+        for (String n : ALL) if (role.equals(role(n)) && Apps.find(n) != null) return n;
+        return null;
+    }
+    /** microG itself is really installed, under any of its names. */
+    static boolean installed() { return installed("gms") != null; }
+    /** What stands behind this name: itself if installed, else the
+        installed microG of the same role under another family name. */
+    static String alias(String n) {
+        String r = role(n);
+        if (r == null) return null;
+        return Apps.find(n) != null ? n : installed(r);
+    }
+    /** May this package present Google's signature to the running app?
+        Yes whenever the profile turns microG on: Tinydroid carries a
+        built-in GMS compatibility layer, so the packages, providers
+        and service binds answer with no microG APK installed at all.
+        When a real microG is installed it stands behind the answers
+        instead (its code, its account flow); the built-in layer is
+        the fallback that makes signed-out use and availability
+        checks pass with zero install. Google sign-in and fresh auth
+        tokens still need a real microG: Tinydroid does not collect
+        Google passwords. */
+    static boolean spoof(String n) { return on() && pkg(n); }
+    /** Is this authority one of microG's (gsf.gservices, gms.chimera,
+        and their kin), under any family name? Returns the package the
+        authority belongs to, or null. */
+    static String providerPkg(String auth) {
+        if (auth == null) return null;
+        for (String n : ALL) if (auth.startsWith(n + ".")) return n;
+        return null;
+    }
+    /** Account types microG adds accounts under, per family: Google's
+        com.google, Morphe's app.morphe, ReVanced's app.revanced. */
+    static boolean accountType(String t) { return "com.google".equals(t) || "app.morphe".equals(t) || "app.revanced".equals(t); }
+    static final String[] ACCOUNT_TYPES = { "com.google", "app.morphe", "app.revanced" };
+    /** Is this service action microG's, under any family name? */
+    static boolean serviceAction(String act) {
+        if (act == null) return false;
+        if (act.startsWith("com.google.android.c2dm")) return true;
+        for (String n : ALL) if (act.startsWith(n + ".")) return true;
+        return false;
+    }
     private static Signature google;
     static Signature google() {
         if (google == null) google = new Signature(CERT);

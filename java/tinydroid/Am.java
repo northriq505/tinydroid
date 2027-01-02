@@ -225,7 +225,7 @@ public abstract class Am extends IActivityManager.Stub {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);
-            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
+            synchronized (svcs) { if (!Pm.main(x.processName) && !Gms.spoof(x.packageName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
                 Svc s = svc(x);
                 s.started = true;
@@ -342,6 +342,7 @@ public abstract class Am extends IActivityManager.Stub {
     }
 
     // ---- providers ----
+    private final HashMap<String, android.content.IContentProvider> gmsProviders = new HashMap<>();
     public ContentProviderHolder getContentProvider(IApplicationThread c, String pkg, String auth, int user, boolean stable) {
         if ("settings".equals(auth)) {
             ProviderInfo p = new ProviderInfo(); p.authority = auth; p.name = "Settings"; p.packageName = "android"; p.applicationInfo = new ApplicationInfo(); p.applicationInfo.packageName = "android"; p.applicationInfo.uid = 1000;
@@ -353,6 +354,18 @@ public abstract class Am extends IActivityManager.Stub {
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
         if (Store.ours(p.name)) h.provider = Store.provider(auth);
+        // microG's provider, run here in this process from the
+        // installed microG's own code, once per authority
+        else if (Gms.spoof(p.packageName)) synchronized (gmsProviders) {
+            h.provider = gmsProviders.get(auth);
+            if (h.provider == null) {
+                // a real installed microG serves its own provider;
+                // with none installed Tinydroid's built-in one does
+                h.provider = Gms.installed() ? Boot.provider(p) : null;
+                if (h.provider == null) h.provider = GmsProvider.make(p);
+                if (h.provider != null) gmsProviders.put(auth, h.provider);
+            }
+        }
         h.noReleaseNeeded = true;
         return h;
     }

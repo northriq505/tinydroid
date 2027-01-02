@@ -147,20 +147,39 @@ public abstract class Pm extends IPackageManager.Stub {
     PackageParser.Package pkg(String n) {
         PackageParser.Package p = pkgs.get(n);
         if (p == null && n != null && !"android".equals(n) && seesPkg(n)) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
-        if (p == null && Gms.spoof(n) && !Gms.GMS.equals(n)) {
-            // microG is installed but its Companion/GSF is not: present the
-            // package the way microG does, with Google's signature, so apps
-            // that check for the store/framework find them. No code behind
-            // it; installing the real Companion replaces this.
+        if (p == null && Gms.spoof(n)) {
+            // microG is installed under some name, but not this one: an
+            // app that looks for its own family's name (Morphe looks for
+            // app.morphe.android.gms) or for a Companion/GSF that is not
+            // installed finds the installed microG presented under the
+            // asked-for name, with Google's signature and the installed
+            // build's version. Presentation only; the installed microG
+            // is what runs, and installing this name for real replaces it.
+            String behind = Gms.alias(n);
+            Apps.App real = behind == null ? null : Apps.find(behind);
+            if (real == null) { String g = Gms.installed("gms"); real = g == null ? null : Apps.find(g); }
             p = new PackageParser.Package(n);
-            p.mVersionCode = 1; p.mVersionName = "1";
+            // with nothing installed the built-in layer presents a
+            // current Play-services-scale version, so version gates
+            // pass signed-out; an installed microG presents its own
+            p.mVersionCode = real == null ? 255070366 : real.code; p.mVersionName = real == null ? "25.50.70" : real.version;
             ApplicationInfo ai = p.applicationInfo;
             ai.packageName = n; ai.processName = n; ai.uid = UID + 1; ai.targetSdkVersion = 30;
-            ai.nonLocalizedLabel = Gms.VENDING.equals(n) ? "microG Companion" : "Google Services Framework";
+            ai.nonLocalizedLabel = "vending".equals(Gms.role(n)) ? "microG Companion" : "gsf".equals(Gms.role(n)) ? "Google Services Framework" : "microG Services";
             ai.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
             ai.enabled = true;
             p.mSigningDetails = new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null);
-            place(ai, "/system/app/" + n + ".apk");
+            place(ai, real == null ? "/system/app/" + n + ".apk" : real.file);
+            if (behind != null && !behind.equals(n)) {
+                // the installed build's own Application class and data
+                // directories, so its services/providers run as itself
+                // even when asked for under another family's name
+                PackageParser.Package rp = pkg(behind);
+                if (rp != null) { ai.className = rp.applicationInfo.className; ai.metaData = rp.applicationInfo.metaData; ai.theme = rp.applicationInfo.theme; ai.icon = rp.applicationInfo.icon; }
+                ai.dataDir = "/data/user/0/" + behind;
+                ai.credentialProtectedDataDir = ai.dataDir;
+                ai.deviceProtectedDataDir = "/data/user_de/0/" + behind;
+            }
             pkgs.put(n, p);
         }
         if (p == null && "android".equals(n)) {
@@ -276,7 +295,7 @@ public abstract class Pm extends IPackageManager.Stub {
         }
         return p;
     }
-    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); else if (Gms.on()) for (String n : new String[] { Gms.GMS, Gms.GSF, Gms.VENDING }) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null && !n.equals(app.packageName)) l.add(pi); } l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) { for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); if (Gms.on()) for (String n : Gms.ALL) if (Apps.find(n) == null && !n.equals(app.packageName)) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null) l.add(pi); } } else if (Gms.on()) for (String n : Gms.ALL) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null && !n.equals(app.packageName)) l.add(pi); } l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
@@ -352,15 +371,74 @@ public abstract class Pm extends IPackageManager.Stub {
     public ServiceInfo getServiceInfo(ComponentName c, int flags, int user) {
         PackageParser.Package p = pkg(c.getPackageName());
         if (p != null) for (PackageParser.Service a : p.services) if (a.info.name.equals(c.getClassName())) return PackageParser.generateServiceInfo(a, flags | 0x200, st, 0);
+        // a microG service asked for under another family's name: the
+        // installed microG stands behind it (binding still needs its
+        // own process, as Tahap 7 already says honestly)
+        if (Gms.spoof(c.getPackageName())) {
+            String behind = Gms.alias(c.getPackageName());
+            PackageParser.Package rp = behind == null ? null : pkg(behind);
+            if (rp != null) for (PackageParser.Service a : rp.services) if (a.info.name.equals(c.getClassName())) {
+                ServiceInfo si = PackageParser.generateServiceInfo(a, flags | 0x200, st, 0);
+                si.packageName = c.getPackageName(); si.processName = c.getPackageName();
+                si.applicationInfo = getApplicationInfo(c.getPackageName(), 0, 0);
+                return si;
+            }
+            return gmsService(c.getPackageName(), c.getClassName());
+        }
         return null;
+    }
+    private ServiceInfo gmsService(String pkg, String name) {
+        ServiceInfo si = new ServiceInfo();
+        si.packageName = pkg; si.name = name; si.processName = pkg; si.exported = true; si.enabled = true;
+        si.applicationInfo = getApplicationInfo(pkg, 0, 0);
+        return si;
     }
     public ProviderInfo getProviderInfo(ComponentName c, int flags, int user) {
         PackageParser.Package p = pkg(c.getPackageName());
         if (p != null) for (PackageParser.Provider a : p.providers) if (a.info.name.equals(c.getClassName())) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
+        if (Gms.spoof(c.getPackageName())) {
+            String behind = Gms.alias(c.getPackageName());
+            PackageParser.Package rp = behind == null ? null : pkg(behind);
+            if (rp != null) for (PackageParser.Provider a : rp.providers) if (a.info.name.equals(c.getClassName())) {
+                ProviderInfo pi = PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
+                pi.packageName = c.getPackageName(); pi.processName = c.getPackageName();
+                pi.applicationInfo = getApplicationInfo(c.getPackageName(), 0, 0);
+                return pi;
+            }
+            return gmsProvider(c.getPackageName(), c.getClassName(), null);
+        }
         return null;
+    }
+    private ProviderInfo gmsProvider(String pkg, String name, String auth) {
+        ProviderInfo pi = new ProviderInfo();
+        pi.packageName = pkg; pi.name = name; pi.processName = pkg;
+        pi.authority = auth != null ? auth : pkg + ".chimera";
+        pi.exported = pi.enabled = true;
+        pi.applicationInfo = getApplicationInfo(pkg, 0, 0);
+        return pi;
     }
     public ProviderInfo resolveContentProvider(String auth, int flags, int user) {
         if (app != null) for (PackageParser.Provider a : app.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.equals(auth)) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
+        // microG's providers (gsf.gservices, gms.chimera) under any
+        // family name: answer with the installed microG's own provider
+        // of the same kind, renamed to the asked-for authority, or a
+        // presented one when the installed build has none by that kind.
+        // The info lookup must not fail: with a microG installed its
+        // own provider answers, with none Tinydroid's built-in does.
+        String want = Gms.providerPkg(auth);
+        if (want != null && Gms.spoof(want)) {
+            String kind = auth.substring(want.length());
+            String behind = Gms.alias(want);
+            if (behind == null) behind = Gms.installed("gms");
+            PackageParser.Package p = behind == null ? null : pkg(behind);
+            if (p != null) for (PackageParser.Provider a : p.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.endsWith(kind)) {
+                ProviderInfo pi = PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
+                pi.packageName = want; pi.authority = auth; pi.processName = want;
+                pi.applicationInfo = getApplicationInfo(want, 0, 0);
+                return pi;
+            }
+            return gmsProvider(want, "org.microg" + kind, auth);
+        }
         return Store.info(auth);
     }
     List<ProviderInfo> providers() {
@@ -456,6 +534,20 @@ public abstract class Pm extends IPackageManager.Stub {
         if (l.isEmpty() && i.hasCategory(Intent.CATEGORY_HOME) && Intent.ACTION_MAIN.equals(i.getAction()) && i.getComponent() == null && i.getPackage() == null) { Apps.App a = new Apps.App(); a.pkg = "id.tinydroid.home"; a.main = a.pkg + ".Home"; a.label = "Tinydroid"; a.file = "/system/app/home.apk"; a.system = true; a.target = 30; ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(a); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
         // pages of the Play Store, for apps that ask first whether anybody shows them
         if (l.isEmpty() && Install.play(i) != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen("tinydroid.Install"); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
+        if (l.isEmpty() && Gms.on() && Gms.installed()) {
+            String want = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+            if (Gms.pkg(want)) {
+                String behind = Gms.alias(want);
+                Apps.App g = behind == null ? null : Apps.find(behind);
+                if (g != null && !g.main.isEmpty()) {
+                    ResolveInfo r = new ResolveInfo();
+                    r.activityInfo = Apps.info(g); r.activityInfo.packageName = want;
+                    if (r.activityInfo.applicationInfo != null) r.activityInfo.applicationInfo.packageName = want;
+                    r.match = 0x108000; r.nonLocalizedLabel = g.label; r.isDefault = true;
+                    l.add(r);
+                }
+            }
+        }
         if (l.isEmpty() || Intent.ACTION_MAIN.equals(i.getAction())) if (sees()) others(i, l);
         // pages are for the browser of the computer: whoever looks for one before he opens a page finds it
         if (l.isEmpty() && Intent.ACTION_VIEW.equals(i.getAction()) && i.getComponent() == null && (i.getPackage() == null || i.getPackage().equals("android")) && ("https".equals(i.getScheme()) || "http".equals(i.getScheme()))) {
@@ -509,6 +601,11 @@ public abstract class Pm extends IPackageManager.Stub {
         public void startActivityAsUser(android.app.IApplicationThread c, String from, String feat, ComponentName n, android.graphics.Rect at, android.os.Bundle o, android.os.UserHandle u) { Atm.get().start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(n).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), null, null, -1, null, o); }
     }
     List<ResolveInfo> receivers(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.receivers, i, type, flags, l, act); return l; }
+    /** Does this filter take a microG action of this kind (.gass.START and kin), under any family name? */
+    private static boolean hasKind(IntentFilter f, String kind) {
+        for (int k = 0; k < f.countActions(); k++) { String a = f.getAction(k); if (a != null && a.endsWith(kind) && Gms.serviceAction(a)) return true; }
+        return false;
+    }
     List<ResolveInfo> services(Intent i, String type, int flags) {
         ArrayList<ResolveInfo> l = new ArrayList<>();
         if (app != null) find(app.services, i, type, flags, l, srv);
@@ -517,13 +614,28 @@ public abstract class Pm extends IPackageManager.Stub {
         // microG's own process, which Tinydroid does not run beside
         // another app; that failure stays honest instead of faked.
         String act = i.getAction();
-        if (l.isEmpty() && Gms.on() && Gms.installed() && (Gms.GMS.equals(i.getPackage()) || act != null && (act.startsWith("com.google.android.gms") || act.startsWith("com.google.android.c2dm") || act.equals("com.google.android.gms.auth.api.signin.service.START")))) {
+        String want = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+        if (l.isEmpty() && Gms.on() && (Gms.pkg(want) || Gms.serviceAction(act))) {
+            // answered under the name the app asked for, whichever
+            // family that is; the installed microG's own service class
+            // stands behind it, so binding runs microG's real code
+            // in this process instead of failing to connect
+            String as = Gms.pkg(want) ? want : Gms.installed("gms") != null ? Gms.installed("gms") : Gms.GMS;
+            String kind = act == null ? null : Gms.pkg(want) && act.startsWith(want + ".") ? act.substring(want.length()) : act.startsWith("com.google.android.gms") ? act.substring("com.google.android.gms".length()) : null;
             ResolveInfo r = new ResolveInfo();
-            ServiceInfo si = r.serviceInfo = new ServiceInfo();
-            si.packageName = Gms.GMS;
-            si.name = i.getComponent() != null ? i.getComponent().getClassName() : "org.microg.gms";
-            si.processName = Gms.GMS; si.exported = true; si.enabled = true;
-            si.applicationInfo = getApplicationInfo(Gms.GMS, 0, 0);
+            String behind = Gms.alias(as);
+            PackageParser.Package rp = behind == null ? null : pkg(behind);
+            if (rp != null) for (PackageParser.Service a : rp.services) {
+                boolean hit = i.getComponent() != null && a.info.name.equals(i.getComponent().getClassName());
+                if (!hit && act != null) for (IntentFilter f : a.intents) if (f.hasAction(act) || kind != null && hasKind(f, kind)) { hit = true; break; }
+                if (hit) {
+                    r.serviceInfo = PackageParser.generateServiceInfo(a, flags | 0x200, st, 0);
+                    r.serviceInfo.packageName = as; r.serviceInfo.processName = as;
+                    r.serviceInfo.applicationInfo = getApplicationInfo(as, 0, 0);
+                    break;
+                }
+            }
+            if (r.serviceInfo == null) r.serviceInfo = gmsService(as, "tinydroid.GmsService");
             r.match = 0x108000; r.isDefault = true;
             l.add(r);
         }
