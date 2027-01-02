@@ -63,9 +63,12 @@ final class WebBridge {
     synchronized void run(Runnable r) { if (h == null) { HandlerThread t = new HandlerThread("JavaBridge"); t.start(); h = new Handler(t.getLooper()); } h.post(r); }
     synchronized void end() { if (h != null) h.getLooper().quitSafely(); h = null; }
     /** Is this prompt a call? Then it gets its answer from here. */
+    private final HashMap<String, Integer> said = new HashMap<>();
     boolean asks(String m, String args) {
         if (!m.startsWith(word)) return false;
         String[] k = m.substring(word.length()).split("\\.", 2);
+        // which call the page made, never what it carried: a page that waits for an answer and never gets one is otherwise invisible
+        if (k.length > 1) { String w = k[0] + "." + k[1]; int c; synchronized (said) { said.put(w, c = said.getOrDefault(w, 0) + 1); } if (c <= 5 || c % 20 == 0) Log.w("tinydroid", "web bridge " + w + (c > 1 ? " x" + c : "")); }
         Object x;
         synchronized (given) { x = all.get(k[0]); if (x == null && k[0].matches("#\\d+")) x = given.get(Integer.parseInt(k[0].substring(1))); }
         Object o = x;

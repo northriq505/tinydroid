@@ -130,8 +130,8 @@ public class WebTest extends Activity {
             // a sign-in request from the page itself: its body must reach the server whole
             js("window.xhr='';fetch('/signin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'user=ani&password=abc'}).then(r=>r.text()).then(t=>xhr=t).catch(e=>xhr='failed '+e);1");
             soon("xhr.includes('Hello ani, password of 3 letters')", "true");
-            ui(() -> { w.getSettings().setNeedInitialFocus(false); w.getSettings().setDomStorageEnabled(true); w.getSettings().setSupportMultipleWindows(false); w.getSettings().setJavaScriptCanOpenWindowsAutomatically(false); CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); });
-            eq(get(() -> w.getSettings().getNeedInitialFocus()), false);
+            ui(() -> { try { w.getSettings().getClass().getMethod("setNeedInitialFocus", boolean.class).invoke(w.getSettings(), false); } catch (Exception e) { throw new RuntimeException(e); } w.getSettings().setDomStorageEnabled(true); w.getSettings().setSupportMultipleWindows(false); w.getSettings().setJavaScriptCanOpenWindowsAutomatically(false); CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); });
+            eq(get(() -> w.getSettings().getClass().getMethod("getNeedInitialFocus").invoke(w.getSettings())), false);
             eq(get(() -> w.getSettings().getDomStorageEnabled()), true);
             eq(get(() -> CookieManager.getInstance().acceptThirdPartyCookies(w)), true);
             eq(get(() -> CookieManager.getInstance().acceptCookie()), true);
@@ -139,6 +139,30 @@ public class WebTest extends Activity {
         test("back", () -> { eq(get(() -> w.canGoBack()), true); ui(() -> w.goBack()); eq(until("finished").startsWith("finished " + base + "/ "), true); eq(js("document.title"), "\"Signin\""); eq(get(() -> w.canGoForward()), true); eq(get(() -> w.copyBackForwardList().getSize()) >= 3, true); });
         test("leave", () -> { js("document.getElementById('app').click()"); eq(until("override"), "override " + base + "/signout true false"); eq(until("override"), "override app123://authorize?code=42 true true"); eq(js("document.title"), "\"Signin\""); });
         test("redirect", () -> { ui(() -> w.loadUrl(base + "/moved")); eq(until("override"), "override " + base + "/two true true"); String f = until("finished"); is(f.contains("via=1"), f); });
+        test("controlled next", () -> {
+            // as sign-in pages are built: the page keeps its own copy of the field, filled only by input events, and Next sends that copy.
+            // DOM storage off, as such an app leaves it: the page must still work.
+            ui(() -> w.getSettings().setDomStorageEnabled(false));
+            String page = "<input id=mail type=email style='width:300px;height:60px'><button id=next style='width:160px;height:60px'>Next</button>"
+                + "<script>let state='',keys='';mail.addEventListener('input',e=>state=e.target.value);"
+                + "mail.addEventListener('keydown',e=>{keys+=e.key;if(e.key=='Enter')next.click()});"
+                + "next.addEventListener('click',()=>{fetch('/signin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'user='+encodeURIComponent(state)+'&password=x'}).then(r=>r.text()).then(t=>console.log('went',state.length,t)).catch(e=>console.log('went failed',e))});"
+                + "try{localStorage.setItem('k','v');console.log('storage works')}catch(e){console.log('storage throws')}</script>";
+            ui(() -> w.loadDataWithBaseURL(base + "/", page, "text/html", "utf-8", null));
+            until("finished");
+            tap("mail"); type("ani@x.id");
+            soon("state.length", "8");
+            tap("next");
+            is(until("console LOG went").contains("went 8 Hello ani@x.id"), "next sends the copy");
+            js("state='';mail.value='';1"); tap("mail"); type("budi");
+            soon("state", "\"budi\"");
+            ui(() -> { long t = SystemClock.uptimeMillis(); w.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0)); w.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0)); });
+            is(until("console LOG went").contains("went 4 Hello budi"), "enter sends the copy");
+            // an error nobody catches is told, not swallowed
+            js("setTimeout(()=>{throw new Error('deliberate page error')},0);1");
+            is(until("console ERROR").contains("deliberate page error"), "uncaught error told");
+            ui(() -> w.loadUrl(base + "/two")); until("finished");
+        });
         test("scroll", () -> { is(get(() -> w.canScrollVertically(1)), "down"); is(!get(() -> w.canScrollVertically(-1)), "up"); drag(w.getWidth() / 2, w.getHeight() * 3 / 4, w.getHeight() / 4); for (int i = 0; i < 50 && get(() -> w.getScrollY()) <= 100; i++) Thread.sleep(60); int y = get(() -> w.getScrollY()); is(y > 100, "scrolled to " + y); is(js("Math.round(scrollY)").length() > 2, "page"); });
         // a browser on a desk goes back when somebody swipes to the right, a WebView never does
         test("swipe sideways", () -> { String u = js("location.href"); eq(get(() -> w.canGoBack()), true); drag(w.getWidth() / 5, w.getWidth() * 9 / 10, w.getHeight() / 2, w.getHeight() / 2); Thread.sleep(700); eq(js("location.href"), u); drag(w.getWidth() * 9 / 10, w.getWidth() / 5, w.getHeight() / 2, w.getHeight() / 2); Thread.sleep(700); eq(js("location.href"), u); });
