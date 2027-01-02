@@ -425,6 +425,9 @@ public abstract class Pm extends IPackageManager.Stub {
             if (rp != null) for (PackageParser.Provider a : rp.providers) if (a.info.name.equals(c.getClassName())) {
                 ProviderInfo pi = PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
                 pi.packageName = c.getPackageName(); pi.processName = c.getPackageName();
+                // the authority must be the asked-for family's too, or a
+                // provider created from this info fails its first query
+                pi.authority = Gms.renameAuthority(pi.authority, c.getPackageName());
                 pi.applicationInfo = getApplicationInfo(c.getPackageName(), 0, 0);
                 return pi;
             }

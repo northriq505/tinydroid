@@ -355,15 +355,14 @@ public abstract class Am extends IActivityManager.Stub {
         ProviderInfo p = Pm.get().resolveContentProvider(auth, 0x80, 0);
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
-        if (Store.ours(p.name)) h.provider = Store.provider(auth);
-        // microG's provider, run here in this process, once per
-        // authority: the installed microG's own provider class when
-        // there is one, Tinydroid's built-in stub class otherwise.
-        // Both are made through Boot.provider, which attaches them
-        // with a package context built from the presented
-        // ApplicationInfo (real resources, Pm.pkg fix2), never with
-        // null resources; the direct stub is only a fallback.
-        else if (Gms.spoof(p.packageName)) synchronized (gmsProviders) {
+        // microG first: the built-in stub class is tinydroid.GmsProvider,
+        // and a name-based "ours" test once sent it down the system
+        // provider path, which attached it with no ProviderInfo at all,
+        // so its authority stayed null and the first query crashed with
+        // "authority ... does not match the one of the contentProvider:
+        // null" (fix3). A provider made for authority X must be attached
+        // with ProviderInfo whose authority is exactly X.
+        if (Gms.spoof(p.packageName)) synchronized (gmsProviders) {
             h.provider = gmsProviders.get(auth);
             if (h.provider == null) {
                 h.provider = Boot.provider(p);
@@ -374,6 +373,7 @@ public abstract class Am extends IActivityManager.Stub {
                 } else Log.w("tinydroid", "gms provider could not be created authority=" + auth + " package=" + p.packageName + " class=" + p.name);
             }
         }
+        else if (Store.ours(p.name)) h.provider = Store.provider(auth);
         h.noReleaseNeeded = true;
         return h;
     }

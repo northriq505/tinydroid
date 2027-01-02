@@ -202,6 +202,13 @@ public final class Boot {
         profile turns microG on). Null when it cannot be made; the
         ProviderInfo still answers, so the lookup itself does not fail. */
     static android.content.IContentProvider provider(android.content.pm.ProviderInfo p) {
+        // attachInfo with a null authority leaves the provider's own
+        // authority null, and every query then crashes in
+        // validateIncomingAuthority; refuse instead of making one
+        if (p == null || p.authority == null || p.authority.isEmpty()) {
+            android.util.Log.w("tinydroid", "provider without authority refused package=" + (p == null ? null : p.packageName) + " class=" + (p == null ? null : p.name));
+            return null;
+        }
         try {
             beside(p.applicationInfo);
             Object k = thread.getPackageInfoNoCheck(p.applicationInfo, Am.compat());

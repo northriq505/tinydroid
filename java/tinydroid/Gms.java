@@ -87,6 +87,26 @@ final class Gms {
         for (String n : ALL) if (auth.startsWith(n + ".")) return n;
         return null;
     }
+    /** The same authority renamed into the family of wantPkg: an
+        installed microG provider aliased to another family's name must
+        be attached with the authority the caller asked for, not its
+        own, or validateIncomingAuthority rejects the first query.
+        Authorities that are not microG's are left alone; several
+        authorities separated by ; are renamed one by one. */
+    static String renameAuthority(String auth, String wantPkg) {
+        if (auth == null || wantPkg == null) return auth;
+        String wantRole = role(wantPkg);
+        if (wantRole == null) return auth;
+        String family = VENDING.equals(wantPkg) ? "com.google.android" : wantPkg.substring(0, wantPkg.length() - wantRole.length() - 1);
+        StringBuilder out = new StringBuilder();
+        for (String one : auth.split(";")) {
+            if (out.length() > 0) out.append(';');
+            String owner = providerPkg(one);
+            String ownerRole = owner == null ? null : role(owner);
+            out.append(ownerRole == null ? one : family + "." + ownerRole + one.substring(owner.length()));
+        }
+        return out.toString();
+    }
     /** Account types microG adds accounts under, per family: Google's
         com.google, Morphe's app.morphe, ReVanced's app.revanced. */
     static boolean accountType(String t) { return "com.google".equals(t) || "app.morphe".equals(t) || "app.revanced".equals(t); }
