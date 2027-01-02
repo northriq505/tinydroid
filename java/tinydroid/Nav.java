@@ -7,12 +7,14 @@ import android.view.*;
 import android.widget.*;
 
 /**
- * Tahap 5: Back, Home and Recents buttons over the bottom of an app, as a window
- * like Shade. Only when somebody has chosen it (Prefs.nav, off by default): the
- * bar covers the bottom of the app and nothing moves up for it, so it stays away
- * while the device lies (games, video), in game mode, while the status bar is
- * hidden (full screen) and while somebody types. The home screen has its own
- * bar in its layout and never gets this one.
+ * Tahap 5: Back, Home and Recents buttons at the bottom of an app, as a window
+ * like Shade, as on a phone: on unless somebody has turned them off
+ * (Prefs.nav). The app ends above the bar and not under it: Wm gives every
+ * window the navigation-bar inset while it stands there, so an input row at
+ * the bottom of an app is above the buttons and a tap there is the app's.
+ * It stays away while the device lies (games, video), in game mode, while
+ * the status bar is hidden (full screen) and while somebody types. The home
+ * screen has its own bar in its layout and never gets this one.
  */
 final class Nav {
     private static Nav now;
@@ -21,6 +23,7 @@ final class Nav {
     private final Handler h = new Handler(Boot.looper);
     private final LinearLayout bar = new LinearLayout(c);
     private boolean shown;
+    private int tall;
     private int dp(float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 
     /** The choice was made, or an app has begun: show or take away. */
@@ -28,7 +31,8 @@ final class Nav {
         Handler h = new Handler(Boot.looper);
         h.post(() -> {
             boolean want = Prefs.nav() && !Pm.get().home();
-            if (want && now == null) {
+            if (want && now != null) now.resize();
+            else if (want && now == null) {
                 // the application is not there yet while the app begins
                 if (Boot.thread.getApplication() == null) { h.postDelayed(Nav::refresh, 300); return; }
                 now = new Nav();
@@ -39,11 +43,20 @@ final class Nav {
     }
     private void stop() {
         h.removeCallbacks(poll);
-        if (shown) { shown = false; w.removeView(bar); }
+        if (shown) { shown = false; w.removeView(bar); Wm.get().nav(false); }
+    }
+    /** Another height was chosen (Prefs.navSize): the bar and the space reserved for it follow. */
+    private void resize() {
+        if (!shown || tall == dp(Prefs.navSize())) return;
+        tall = dp(Prefs.navSize());
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) bar.getLayoutParams();
+        p.height = tall;
+        w.updateViewLayout(bar, p);
+        Wm.get().navResized();
     }
     private Nav() {
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0xf010141c);
+        bar.setBackgroundColor(0xff10141c);
         bar.addView(button(0, "Back", v -> back()), new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(button(1, "Home", v -> { if (!Atm.get().going()) Atm.get().leave("home"); }), new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(button(2, "Recents", v -> Recents.show()), new LinearLayout.LayoutParams(0, -1, 1));
@@ -54,15 +67,18 @@ final class Nav {
         int[] d = Sys.display();
         boolean want = d[0] <= d[1] && !Prefs.playing && !Wm.get().barHidden && Wm.get().imeHeight == 0;
         if (want && !shown) {
-            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, dp(48), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            tall = dp(Prefs.navSize());
+            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, tall, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
             p.gravity = Gravity.BOTTOM;
             p.setTitle("Navigation bar");
             w.addView(bar, p);
             shown = true;
+            Wm.get().nav(true);
         } else if (!want && shown) {
             shown = false;
             w.removeView(bar);
+            Wm.get().nav(false);
         }
         h.postDelayed(this, 700);
     } };
@@ -77,7 +93,7 @@ final class Nav {
         View v = new View(c) {
             final Paint p = new Paint(1);
             @Override protected void onDraw(Canvas g) {
-                float x = getWidth() / 2f, y = getHeight() / 2f, k = dp(9);
+                float x = getWidth() / 2f, y = getHeight() / 2f, k = Math.min(dp(11), Math.max(dp(6), getHeight() / 4f));
                 p.setColor(Color.WHITE);
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(dp(1.8f));

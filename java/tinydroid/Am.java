@@ -73,6 +73,14 @@ public abstract class Am extends IActivityManager.Stub {
         i.putExtra("level", b[0]); i.putExtra("scale", 100); i.putExtra("status", Misc.batteryStatus(b)); i.putExtra("health", 2); i.putExtra("plugged", b[2] == 1 ? 1 : 0); i.putExtra("present", true); i.putExtra("voltage", 3900); i.putExtra("temperature", 280); i.putExtra("technology", "Li-ion");
         return i;
     }
+    /** The battery of the computer has changed (Prefs.battery): whoever listens for it hears of it now, not when they next ask. */
+    static void batteryChanged() {
+        Am a = get();
+        if (a.app == null) return;
+        ArrayList<Rec> here;
+        synchronized (a.recs) { here = new ArrayList<>(a.recs); }
+        for (Rec k : here) if (k.f.hasAction(Intent.ACTION_BATTERY_CHANGED)) try { a.app.scheduleRegisteredReceiver(k.r, battery(), -1, null, null, false, true, 0, PROC_TOP); } catch (RemoteException e) { }
+    }
     public Intent registerReceiverWithFeature(IApplicationThread c, String pkg, String feat, IIntentReceiver r, IntentFilter f, String perm, int user, int flags) {
         Intent sticky = null;
         if (f.hasAction(Intent.ACTION_BATTERY_CHANGED)) sticky = battery();

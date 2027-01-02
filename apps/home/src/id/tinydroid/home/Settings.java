@@ -72,7 +72,27 @@ public class Settings extends Activity {
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));
         section(l, tr("Navigation bar"));
-        row(l, tr("Show in apps"), tr("Back, Home and Recents buttons over the bottom of apps. The home screen has them either way. They cover the bottom of the app, so they stay away in landscape, in games, in full screen and while you type."), false, Prefs::nav, () -> Prefs.nav(!Prefs.nav()));
+        row(l, tr("Show in apps"), tr("Back, Home and Recents buttons at the bottom of apps, as on a phone. The app ends above them. They stay away in landscape, in games, in full screen and while you type. The home screen has them either way."), false, Prefs::nav, () -> Prefs.nav(!Prefs.nav()));
+        // how tall the bar is: the app ends above exactly this much, so a smaller bar leaves the app more room and covers none of it
+        LinearLayout size = new LinearLayout(this);
+        size.setOrientation(LinearLayout.VERTICAL);
+        size.setPadding(dp(20), dp(10), dp(20), dp(10));
+        TextView sizeName = text(tr("Size"), 16, Browse.INK, "sans-serif");
+        TextView sizeValue = text(Prefs.navSize() + " dp", 13, 0xff5b6b8a, "sans-serif");
+        size.addView(sizeName);
+        size.addView(sizeValue);
+        SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMin(28);
+        sizeBar.setMax(56);
+        sizeBar.setProgress(Prefs.navSize());
+        sizeBar.setContentDescription(tr("Navigation bar size"));
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar b, int v, boolean fromUser) { sizeValue.setText(v + " dp"); if (fromUser) Prefs.navSize(v); }
+            public void onStartTrackingTouch(SeekBar b) { }
+            public void onStopTrackingTouch(SeekBar b) { }
+        });
+        size.addView(sizeBar, new LinearLayout.LayoutParams(-1, -2));
+        l.addView(size);
         if (Stats.can()) {
             section(l, tr("Statistics"));
             row(l, tr("Send statistics"), tr("Once a day: a random ID, the version, Windows or Linux, the most RAM used, frames per second and the number of crashes. No names of apps, accounts or files."), false, Stats::on, () -> Stats.on(!Stats.on()));

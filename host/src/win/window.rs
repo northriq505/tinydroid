@@ -20,6 +20,8 @@ struct State {
     /// the moment of the fine clock before which the next picture is not to be seen
     when: i64, /* the computer has not been described yet */ about: bool,
     net: bool, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
+    /// the bar of buttons is folded away to a handle, as somebody left it (the file `bar` beside `network`)
+    folded: bool,
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     /// where the window of a process was that has broken, for the one that comes after it
     place: Rect,
@@ -50,7 +52,7 @@ struct State {
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
-    net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
+    net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, folded: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false, clip: String::new(), clip_img: 0, clip_img_path: String::new(), tray: false, mic: false, cam: false, map_on: false, joy_right: false, look_sens: 1.0, points: Vec::new(), mapped: Vec::new(), wasd: [false; 4], joy_down: false, look_down: false, look_at: (0., 0.), look_mouse: (0, 0), pad: None,
 };
 #[allow(static_mut_refs)]
@@ -70,11 +72,27 @@ const TRAY: u32 = 0x8003;
 pub fn aware() { unsafe { let f = far("user32.dll", c"SetProcessDpiAwarenessContext"); if f != 0 { let f: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(f); f(-4); } } }
 fn dpi() -> i32 { unsafe { let d = GetDC(0); let v = GetDeviceCaps(d, 88); ReleaseDC(0, d); v.max(96) } }
 fn frame(w: i32, h: i32) -> (i32, i32) { let mut r = Rect { l: 0, t: 0, r: w, b: h }; unsafe { AdjustWindowRectEx(&mut r, STYLE, 0, 0x10); } (r.r - r.l, r.b - r.t) }
+/// The bar of buttons folded away to a handle, as somebody left it: "0" in the file `bar` in the data folder, as `network` says whether apps may use the network. Without the file the buttons stand there.
+fn folded_saved() -> bool { let d = data(); !d.is_empty() && std::fs::read_to_string(format!("{d}\\bar")).map_or(false, |v| v.trim() == "0") }
+/// How much room the bar takes at the bottom now: all of it, or only the handle it is folded to. The picture gets what the buttons give up.
+fn bar_h() -> i32 { let t = s(); if t.folded { (t.bar * 4 / 11).max(12) } else { t.bar } }
+/// The same before the window is there, for whoever asks how much room there is.
+fn bar_want() -> i32 { let full = 44 * dpi() / 96; if folded_saved() { (full * 4 / 11).max(12) } else { full } }
+/// Fold the bar of buttons away to its handle, or bring them back. It stays as it was left, over a change of apps and a new start.
+unsafe fn fold() {
+    let t = s();
+    t.folded = !t.folded;
+    t.hover = -1;
+    let d = data();
+    if !d.is_empty() { let _ = std::fs::write(format!("{d}\\bar"), if t.folded { "0" } else { "1" }); }
+    layout();
+    InvalidateRect(t.wnd, std::ptr::null(), 0);
+}
 /// The biggest usual screen that fits on this one without scaling: width, height, dots per inch
 pub fn fit() -> (i32, i32, i32) {
     let mut a = Rect::default();
     unsafe { SystemParametersInfoW(0x30, 0, &mut a, 0); }
-    let bar = 44 * dpi() / 96;
+    let bar = bar_want();
     let l = [(720, 1280, 320), (600, 1066, 266), (540, 960, 240), (480, 854, 213), (432, 768, 192)];
     l.into_iter().find(|s| { let (w, h) = frame(s.0, s.1 + bar); w <= a.r - a.l && h <= a.b - a.t }).unwrap_or((360, 640, 160))
 }
@@ -100,7 +118,7 @@ pub fn shows(lies: bool) -> Option<(i32, i32, i32)> {
         if o == 0 || IsIconic(o) != 0 || GetWindowLongPtrW(o, -16) & 0xc0_0000 == 0 { return None; }
         let mut r = Rect::default();
         GetClientRect(o, &mut r);
-        let (w, h) = (r.r, r.b - 44 * dpi() / 96);
+        let (w, h) = (r.r, r.b - bar_want());
         let n = if IsZoomed(o) == 0 { w.min(h) } else if lies { h.min(w * 9 / 16) } else { w.min(h * 9 / 16) };
         Some(enough(n)).filter(|x| x.0 > fit().0)
     }
@@ -122,14 +140,15 @@ pub fn open(w: i32, h: i32, net: bool) {
         t.dev = (w, h);
         t.net = net;
         t.bar = 44 * dpi() / 96;
+        t.folded = folded_saved();
         t.tick = CreateWaitableTimerExW(0, 0, 2, 0x1f_0003);
         if t.tick == 0 { t.tick = CreateWaitableTimerExW(0, 0, 0, 0x1f_0003); }
-        let (fw, fh) = frame(w, h + t.bar);
+        let (fw, fh) = frame(w, h + bar_h());
         let mut a = Rect::default();
         SystemParametersInfoW(0x30, 0, &mut a, 0);
         // a screen that was asked for and is too big starts scaled
         let k = ((a.b - a.t) as f32 / fh as f32).min((a.r - a.l) as f32 / fw as f32).min(1.);
-        let (fw, fh) = if k < 1. { frame((w as f32 * k) as i32, ((h + t.bar) as f32 * k) as i32) } else { (fw, fh) };
+        let (fw, fh) = if k < 1. { frame((w as f32 * k) as i32, ((h + bar_h()) as f32 * k) as i32) } else { (fw, fh) };
         t.zoom = k;
         t.wnd = CreateWindowExW(0x10, name.as_ptr(), name.as_ptr(), STYLE, (a.l + a.r - fw) / 2, (a.t + a.b - fh) / 2, fw, fh, 0, 0, inst, 0);
         ime(false);
@@ -138,7 +157,7 @@ pub fn open(w: i32, h: i32, net: bool) {
     }
 }
 /// Where the bar begins. When the window fills the monitor there is none, unless the mouse asks for it at the lower edge.
-fn bar_top() -> i32 { let t = s(); t.client.1 - if t.big && !t.up { 0 } else { t.bar } }
+fn bar_top() -> i32 { let t = s(); t.client.1 - if t.big && !t.up { 0 } else { bar_h() } }
 /// The monitor that shows this window: all of it, or without the bar of tasks.
 unsafe fn monitor_of(w: H, all: bool) -> Rect { let mut i = [0i32; 10]; i[0] = 40; if GetMonitorInfoW(MonitorFromWindow(w, 2), i.as_mut_ptr()) == 0 { let mut a = Rect::default(); SystemParametersInfoW(0x30, 0, &mut a, 0); return a; } let k = if all { 1 } else { 5 }; Rect { l: i[k], t: i[k + 1], r: i[k + 2], b: i[k + 3] } }
 /// Give the window the shape of the device, around the middle of `r` and as far as there is room on the monitor.
@@ -147,8 +166,8 @@ unsafe fn shape(r: Rect) {
     let a = monitor_of(t.wnd, false);
     let (w, h) = (t.dev.0 as f32, t.dev.1 as f32);
     let edge = frame(0, 0);
-    let k = t.zoom.min((a.r - a.l - edge.0) as f32 / w).min((a.b - a.t - edge.1 - t.bar) as f32 / h).max(0.1);
-    let (fw, fh) = frame((w * k).round() as i32, (h * k).round() as i32 + t.bar);
+    let k = t.zoom.min((a.r - a.l - edge.0) as f32 / w).min((a.b - a.t - edge.1 - bar_h()) as f32 / h).max(0.1);
+    let (fw, fh) = frame((w * k).round() as i32, (h * k).round() as i32 + bar_h());
     let x = ((r.l + r.r - fw) / 2).min(a.r - fw).max(a.l);
     let y = ((r.t + r.b - fh) / 2).min(a.b - fh).max(a.t);
     SetWindowPos(t.wnd, 0, x, y, fw, fh, 0x14);
@@ -243,7 +262,7 @@ fn layout() {
     let mut r = Rect::default();
     unsafe { GetClientRect(t.wnd, &mut r); }
     t.client = (r.r, r.b);
-    t.at = inside((t.client.0, t.client.1 - if t.big { 0 } else { t.bar }), t.dev);
+    t.at = inside((t.client.0, t.client.1 - if t.big { 0 } else { bar_h() }), t.dev);
 }
 /// Where a device of this size is seen in so much room
 fn inside((cw, ch): (i32, i32), (w, h): (i32, i32)) -> Rect {
@@ -255,7 +274,7 @@ fn inside((cw, ch): (i32, i32), (w, h): (i32, i32)) -> Rect {
     Rect { l, t: y, r: l + aw, b: y + ah }
 }
 /// The same for the window of another process, which does not fill the monitor (check.rs presses there)
-pub fn seen(w: H, dev: (i32, i32)) -> Rect { let mut r = Rect::default(); unsafe { GetClientRect(w, &mut r); } inside((r.r, r.b - 44 * dpi() / 96), dev) }
+pub fn seen(w: H, dev: (i32, i32)) -> Rect { let mut r = Rect::default(); unsafe { GetClientRect(w, &mut r); } inside((r.r, r.b - bar_want()), dev) }
 /// Does the picture fit as it is? Otherwise it is scaled, and that needs all of it.
 fn fits() -> bool { let t = s(); (t.at.r - t.at.l, t.at.b - t.at.t) == t.dev }
 /// The way from the sheet into the window, for this part of the picture or all of it
@@ -330,14 +349,14 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     if parts.all().contains(&IRect::new(0, 0, w, h)) { t.whole = true; }
     if t.shown && (t.whole || fits()) { carry::go(job(Some(parts)), t.when); }
 }
-const BUTTONS: usize = 6;
-/// Where they begin, in hundredths of the width
-const PARTS: [i32; BUTTONS + 1] = [0, 13, 26, 41, 63, 81, 100];
+const BUTTONS: usize = 7;
+/// Where they begin, in hundredths of the width. The last one folds the bar away to a handle; folded, the whole handle is that button.
+const PARTS: [i32; BUTTONS + 1] = [0, 12, 24, 38, 59, 76, 93, 100];
 /// The rates to choose from (tinydroid.Prefs has the same ones)
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
 /// The middle of a button, in hundredths of the width (check.rs presses them)
 pub fn middle(i: i32) -> i32 { (PARTS[i as usize] + PARTS[i as usize + 1]) / 2 }
-fn button(x: i32, y: i32) -> i32 { let t = s(); if y < bar_top() || y >= t.client.1 || x < 0 || x >= t.client.0 { -1 } else { let p = x * 100 / t.client.0.max(1); PARTS.iter().rposition(|q| *q <= p).unwrap_or(0).min(BUTTONS - 1) as i32 } }
+fn button(x: i32, y: i32) -> i32 { let t = s(); if y < bar_top() || y >= t.client.1 || x < 0 || x >= t.client.0 { -1 } else if t.folded { BUTTONS as i32 - 1 } else { let p = x * 100 / t.client.0.max(1); PARTS.iter().rposition(|q| *q <= p).unwrap_or(0).min(BUTTONS - 1) as i32 } }
 unsafe fn draw_bar(dc: H) {
     let t = s();
     // smaller letters in a window that is not so wide
@@ -345,18 +364,26 @@ unsafe fn draw_bar(dc: H) {
     let (dark, lit) = (CreateSolidBrush(DARK), CreateSolidBrush(LIT));
     let old = SelectObject(dc, t.font);
     SetBkMode(dc, 1);
+    if t.folded {
+        // only the handle stands there: a chevron that brings the buttons back, and the dots below
+        let mut r = Rect { l: 0, t: bar_top(), r: t.client.0, b: t.client.1 };
+        FillRect(dc, &r, if t.hover == BUTTONS as i32 - 1 { lit } else { dark });
+        SetTextColor(dc, DIM);
+        DrawTextW(dc, wide("\u{25b4}").as_ptr(), -1, &mut r, 0x8025);
+    } else {
     let rate = if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) };
-    for (i, n) in [tr!("Back"), tr!("Home"), tr!("Open APK"), if t.net { tr!("Network on") } else { tr!("Network off") }, &rate, if t.big { tr!("Window") } else { tr!("Full screen") }].iter().enumerate() {
+    for (i, n) in [tr!("Back"), tr!("Home"), tr!("Open APK"), if t.net { tr!("Network on") } else { tr!("Network off") }, &rate, if t.big { tr!("Window") } else { tr!("Full screen") }, "\u{25be}"].iter().enumerate() {
         let mut r = Rect { l: t.client.0 * PARTS[i] / 100, t: bar_top(), r: t.client.0 * PARTS[i + 1] / 100, b: t.client.1 };
         FillRect(dc, &r, if t.hover == i as i32 { lit } else { dark });
         SetTextColor(dc, if i == 3 && !t.net { DIM } else { LIGHT });
         DrawTextW(dc, wide(n).as_ptr(), -1, &mut r, 0x8025);
     }
+    }
     if t.mic {
         // a green dot at the left of the bar: the microphone is on
         let green = CreateSolidBrush(0x59c734); // 0xBBGGRR
         let old_pen = SelectObject(dc, green);
-        Ellipse(dc, 8, bar_top() + t.bar / 2 - 6, 20, bar_top() + t.bar / 2 + 6);
+        Ellipse(dc, 8, bar_top() + bar_h() / 2 - 6, 20, bar_top() + bar_h() / 2 + 6);
         SelectObject(dc, old_pen);
         DeleteObject(green);
     }
@@ -364,7 +391,7 @@ unsafe fn draw_bar(dc: H) {
         // an orange dot beside it: the camera is on
         let orange = CreateSolidBrush(0x0095ff); // 0xBBGGRR
         let old_pen = SelectObject(dc, orange);
-        Ellipse(dc, 24, bar_top() + t.bar / 2 - 6, 36, bar_top() + t.bar / 2 + 6);
+        Ellipse(dc, 24, bar_top() + bar_h() / 2 - 6, 36, bar_top() + bar_h() / 2 + 6);
         SelectObject(dc, old_pen);
         DeleteObject(orange);
     }
@@ -383,12 +410,13 @@ unsafe fn choose() {
     for (i, x) in [tr!("Game mode: automatic"), tr!("Game mode: on"), tr!("Game mode: off")].iter().enumerate() { more(if t.how == i as u8 { 8 } else { 0 }, 20 + i, x); }
     more(0x800, 0, "");
     for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11")] { more(0, id, &format!("{x}\t{key}")); }
+    more(0, 13, if t.folded { tr!("Show buttons") } else { tr!("Hide buttons") });
     let mut p = Point { x: t.client.0 * PARTS[5] / 100, y: bar_top() - 8 };
     ClientToScreen(t.wnd, &mut p);
     // it answers when something was chosen; meanwhile the device goes on with a timer
     let i = TrackPopupMenu(m, 0x128, p.x, p.y, 0, t.wnd, 0);
     DestroyMenu(m);
-    match i { 1..=5 => t.asks.push(Ask::Fps(RATES[i as usize - 1])), 10 => t.asks.push(Ask::Turn), 11 => t.asks.push(Ask::Meter), 12 => toggle(), 20..=22 => t.asks.push(Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
+    match i { 1..=5 => t.asks.push(Ask::Fps(RATES[i as usize - 1])), 10 => t.asks.push(Ask::Turn), 11 => t.asks.push(Ask::Meter), 12 => toggle(), 13 => fold(), 20..=22 => t.asks.push(Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
 }
 /// Which of the three was chosen for games: 0 as the app is, 1 always, 2 never
 pub fn chosen(n: u8) { s().how = n; }
@@ -781,7 +809,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if at != t.mouse || t.moved.is_none() { t.mouse = at; t.moved = Some(Instant::now()); if t.gone { t.gone = false; SetCursor(LoadCursorW(0, 32512)); } }
             if t.big && !t.down {
                 // the bar comes when the mouse is at the lower edge, and goes when it leaves
-                let up = at.1 >= t.client.1 - if t.up { t.bar * 3 / 2 } else { 3 };
+                let up = at.1 >= t.client.1 - if t.up { bar_h() * 3 / 2 } else { 3 };
                 if up != t.up { t.up = true; bar_changed(); t.up = up; }
             }
             if t.look_down {
@@ -808,7 +836,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             let (d, p) = (std::mem::take(&mut t.down), std::mem::replace(&mut t.press, -1));
             ReleaseCapture();
             if d { let p = point(at.0, at.1); t.input.push(In::Touch(1, p.0, p.1, 0)); }
-            if p >= 0 && p == i { match i { 0 => key(4), 1 => key(3), 2 => pick(None), 3 => t.asks.push(Ask::Net), 4 => choose(), _ => toggle() } }
+            if p >= 0 && p == i { match i { 0 => key(4), 1 => key(3), 2 => pick(None), 3 => t.asks.push(Ask::Net), 4 => choose(), 5 => toggle(), _ => fold() } }
             return 0;
         }
         0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0., 0)); } release_mapped(); return 0; }
@@ -941,7 +969,7 @@ pub fn pump(m: &mut Machine) {
     // (while somebody drags it Windows has its own idea of how big it is)
     if t.askew && !t.modal {
         t.askew = false;
-        unsafe { if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 && (t.client.0 > t.client.1 - t.bar) != (t.dev.0 > t.dev.1) { let mut r = Rect::default(); GetWindowRect(t.wnd, &mut r); shape(r); } }
+        unsafe { if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 && (t.client.0 > t.client.1 - bar_h()) != (t.dev.0 > t.dev.1) { let mut r = Rect::default(); GetWindowRect(t.wnd, &mut r); shape(r); } }
     }
     if t.pad.is_none() { t.pad = Some(Box::default()); }
     if let Some(p) = &mut t.pad {
@@ -987,7 +1015,7 @@ fn reveal() {
         if o == 0 || IsWindow(o) == 0 {
             let p = t.place;
             if p.r - p.l > 100 && p.b - p.t > 100 {
-                let k = ((p.r - p.l - frame(0, 0).0) as f32 / t.dev.0 as f32).min((p.b - p.t - frame(0, 0).1 - t.bar) as f32 / t.dev.1 as f32);
+                let k = ((p.r - p.l - frame(0, 0).0) as f32 / t.dev.0 as f32).min((p.b - p.t - frame(0, 0).1 - bar_h()) as f32 / t.dev.1 as f32);
                 if k > 0.1 && (k < 0.98 || k > 1.02) { t.zoom = k; }
                 shape(p);
             } else if t.dev.0 > t.dev.1 { GetWindowRect(t.wnd, &mut r); shape(r); }
@@ -1003,7 +1031,7 @@ fn reveal() {
         else if IsZoomed(o) != 0 && !t.wish { ShowWindow(t.wnd, 3); }
         else {
             let (edge, lies) = (frame(0, 0), t.dev.0 > t.dev.1);
-            let (ow, oh) = ((r.r - r.l - edge.0) as f32, (r.b - r.t - edge.1 - t.bar) as f32);
+            let (ow, oh) = ((r.r - r.l - edge.0) as f32, (r.b - r.t - edge.1 - bar_h()) as f32);
             if !was && IsZoomed(o) == 0 {
                 // as big as it was, whichever way the device was held
                 let (w, h) = if (ow > oh) == lies { t.dev } else { (t.dev.1, t.dev.0) };

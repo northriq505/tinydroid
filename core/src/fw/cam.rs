@@ -26,7 +26,7 @@ pub const BLOB: i32 = 0x21;
 /// with, and whether one frame is all it wants (a still capture).
 struct Consumer { id: u32, surf: SurfRc, w: i32, h: i32, fmt: i32, once: bool }
 /// One metadata object: tag to marshaled bytes.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Meta { values: HashMap<i32, Vec<u8>> }
 
 #[derive(Default)]
@@ -333,6 +333,7 @@ const KEYS: &[(&str, i32)] = &[
     ("android.control.awbLockAvailable", 0), ("android.control.availableModes", 1),
     ("android.control.postRawSensitivityBoostRange", 1), ("android.control.zoomRatioRange", 2),
     ("android.edge.availableEdgeModes", 1), ("android.flash.info.available", 0),
+    ("android.distortionCorrection.availableModes", 1),
     ("android.hotPixel.availableHotPixelModes", 1), ("android.jpeg.availableThumbnailSizes", 1),
     ("android.lens.info.availableApertures", 2), ("android.lens.info.availableFilterDensities", 2),
     ("android.lens.info.availableFocalLengths", 2), ("android.lens.info.availableOpticalStabilization", 1),
@@ -347,6 +348,8 @@ const KEYS: &[(&str, i32)] = &[
     ("android.request.maxNumInputStreams", 1), ("android.request.pipelineMaxDepth", 0),
     ("android.request.partialResultCount", 1), ("android.request.availableCapabilities", 1),
     ("android.request.availableRequestKeys", 1), ("android.request.availableResultKeys", 1),
+    ("android.request.availablePhysicalCameraRequestKeys", 1),
+    ("android.request.characteristicKeysNeedingPermission", 1),
     ("android.request.availableCharacteristicsKeys", 1), ("android.request.availableSessionKeys", 1),
     ("android.scaler.availableFormats", 1), ("android.scaler.availableJpegMinDurations", 3),
     ("android.scaler.availableJpegSizes", 1), ("android.scaler.availableMaxDigitalZoom", 2),
@@ -397,7 +400,8 @@ const KEYS: &[(&str, i32)] = &[
     ("android.sensor.sensitivity", 1), ("android.sensor.testPatternMode", 1),
     ("android.shading.mode", 0), ("android.statistics.faceDetectMode", 0),
     ("android.statistics.hotPixelMapMode", 0), ("android.statistics.lensShadingMapMode", 0),
-    ("android.statistics.oisDataMode", 0), ("android.tonemap.curve", 2),
+    ("android.statistics.oisDataMode", 0), ("android.tonemap.curve", 2), ("android.tonemap.curveRed", 2),
+    ("android.tonemap.curveGreen", 2), ("android.tonemap.curveBlue", 2),
     ("android.tonemap.gamma", 2), ("android.tonemap.mode", 0), ("android.tonemap.presetCurve", 0),
     // result
     ("android.control.aeState", 0), ("android.control.afState", 0), ("android.control.awbState", 0),
@@ -408,6 +412,11 @@ const KEYS: &[(&str, i32)] = &[
     ("android.statistics.sceneFlicker", 0), ("android.jpeg.gpsTimestamp", 3),
     ("android.sensor.greenSplit", 2), ("android.sensor.noiseProfile", 4),
     ("android.sensor.testPatternData", 1), ("android.reprocess.effectiveExposureFactor", 2),
+    ("android.scaler.cropRegionSet", 0), ("android.control.aeRegionsSet", 0),
+    ("android.control.afRegionsSet", 0), ("android.control.awbRegionsSet", 0),
+    ("android.statistics.lensShadingCorrectionMap", 2),
+    ("android.statistics.faceRectangles", 1),
+    ("android.sensor.rollingShutterSkew", 3),
 ];
 fn tag_of(name: &str) -> i32 {
     // a stable number of our own; the high bits keep it clear of 0 and -1
@@ -417,6 +426,30 @@ fn tag_of(name: &str) -> i32 {
 }
 fn type_of(name: &str) -> i32 { KEYS.iter().find(|k| k.0 == name).map_or(1, |k| k.1) }
 fn name_of(tag: i32) -> Option<&'static str> { KEYS.iter().find(|k| tag_of(k.0) == tag).map(|k| k.0) }
+
+/// Swap two metadata objects' contents. This is what the framework's
+/// CameraMetadataNative.move() is built on: move into a fresh empty
+/// object, leaving the source empty. Getting it wrong empties every
+/// characteristics/request/result object on its way to the app.
+fn meta_swap(map: &mut HashMap<i64, Meta>, x: i64, y: i64) {
+    if x == y { return; }
+    let a = map.remove(&x).unwrap_or_default();
+    let b = map.remove(&y).unwrap_or_default();
+    map.insert(x, b);
+    map.insert(y, a);
+}
+/// Merge src into dst (nativeUpdate): src entries win, dst-only entries
+/// stay, src itself is unchanged.
+fn meta_update(map: &mut HashMap<i64, Meta>, dst: i64, src: i64) {
+    if dst == src { return; }
+    let Some(src) = map.get(&src).cloned() else { return };
+    map.entry(dst).or_default().values.extend(src.values);
+}
+/// A generous size for the marshaled form: entry overhead plus values.
+/// Only ever a capacity hint, so erring large is safe.
+fn meta_buffer_size(map: &HashMap<i64, Meta>, ptr: i64) -> usize {
+    map.get(&ptr).map_or(0, |m| 64 + m.values.values().map(|v| 32 + v.len()).sum::<usize>())
+}
 
 fn legacy_attach(vm: &mut Vm, h: i64) {
     let old = vm.ext.fw.cam.legacy.as_ref().map_or(0, |l| l.consumer);
@@ -623,13 +656,25 @@ pub fn register(n: &mut Nats) {
         Ok(0)
     });
     n.n("nativeSwap", |vm, a| {
-        let (x, y) = (a.j(0), a.j(1));
-        let a_ = vm.ext.fw.cam.meta.remove(&x).unwrap_or_default();
-        let b_ = vm.ext.fw.cam.meta.remove(&y).unwrap_or_default();
-        vm.ext.fw.cam.meta.insert(x, b_);
-        vm.ext.fw.cam.meta.insert(y, a_);
+        // nativeSwap(long, long): arguments are 32-bit slots and a long
+        // takes two, so the second long starts at slot 2, not slot 1.
+        // Reading a.j(1) swapped with a garbage pointer and left both
+        // objects empty: characteristics, requests and results all
+        // arrived blank (WhatsApp OneCamera and Discord's
+        // Camera2Enumerator died on the nulls).
+        let (x, y) = (a.j(0), a.j(2));
+        meta_swap(&mut vm.ext.fw.cam.meta, x, y);
         Ok(0)
     });
+    n.n("nativeUpdate", |vm, a| {
+        // nativeUpdate(long dst, long src): same two-slot rule
+        let (dst, src) = (a.j(0), a.j(2));
+        meta_update(&mut vm.ext.fw.cam.meta, dst, src);
+        Ok(0)
+    });
+    n.n("nativeGetBufferSize", |vm, a| Ok(meta_buffer_size(&vm.ext.fw.cam.meta, a.j(0)) as u64));
+    // vendor ids only namespace vendor tags, which we do not have
+    n.n("nativeSetVendorId", |_, _| Ok(0));
     n.n("nativeSetupGlobalVendorTagDescriptor", |_, _| Ok(0));
     // A parcel of metadata: only its entries, in a form of our own. It is
     // written and read in this process (binder here is a direct call), so
@@ -703,6 +748,69 @@ mod tests {
         assert!(out[0] < out[31]);
         assert_eq!(out[32 * 24], 128);
         assert_eq!(out[32 * 24 + 1], 128);
+    }
+    #[test]
+    fn swap_and_move_semantics() {
+        // slot layout: nativeSwap(long, long) puts the second long at
+        // slot 2; slot 1 is the high half of the first long
+        let (x, y) = (0x1_0000_0005i64, 0x2_0000_0007i64);
+        let mut slots = vec![0u32; 4];
+        slots[0..2].copy_from_slice(&[x as u32, (x >> 32) as u32]);
+        slots[2..4].copy_from_slice(&[y as u32, (y >> 32) as u32]);
+        let a = A(slots.as_ptr());
+        assert_eq!(a.j(0), x);
+        assert_eq!(a.j(2), y);
+        assert_ne!(a.j(1), y);
+
+        let mut map: HashMap<i64, Meta> = HashMap::new();
+        map.insert(1, Meta { values: HashMap::from([(10, vec![1]), (11, vec![2])]) });
+        map.insert(2, Meta { values: HashMap::from([(12, vec![3])]) });
+        meta_swap(&mut map, 1, 2);
+        assert_eq!(map[&1].values.len(), 1);
+        assert_eq!(map[&1].values[&12], vec![3]);
+        assert_eq!(map[&2].values.len(), 2);
+        // move(): swap a full object with a fresh empty one
+        meta_swap(&mut map, 2, 3);
+        assert!(map[&2].values.is_empty());
+        assert_eq!(map[&3].values.len(), 2);
+        // swapping with itself, and with a never-allocated pointer
+        meta_swap(&mut map, 3, 3);
+        assert_eq!(map[&3].values.len(), 2);
+        meta_swap(&mut map, 3, 99);
+        assert!(map[&3].values.is_empty());
+        assert_eq!(map[&99].values.len(), 2);
+    }
+    #[test]
+    fn update_merges_and_buffer_size() {
+        let mut map: HashMap<i64, Meta> = HashMap::new();
+        map.insert(1, Meta { values: HashMap::from([(10, vec![1]), (11, vec![2])]) });
+        map.insert(2, Meta { values: HashMap::from([(11, vec![9]), (12, vec![3, 3])]) });
+        meta_update(&mut map, 1, 2);
+        assert_eq!(map[&1].values[&10], vec![1]); // dst-only stays
+        assert_eq!(map[&1].values[&11], vec![9]); // src wins
+        assert_eq!(map[&1].values[&12], vec![3, 3]);
+        assert_eq!(map[&2].values.len(), 2); // src unchanged
+        meta_update(&mut map, 1, 1);
+        meta_update(&mut map, 1, 42); // missing src: no-op
+        assert_eq!(map[&1].values.len(), 3);
+        assert!(meta_buffer_size(&map, 1) > meta_buffer_size(&map, 2));
+        assert_eq!(meta_buffer_size(&map, 42), 0);
+    }
+    #[test]
+    fn region_set_and_friends_types() {
+        for name in ["android.scaler.cropRegionSet", "android.control.aeRegionsSet",
+                     "android.control.afRegionsSet", "android.control.awbRegionsSet"] {
+            assert_eq!(type_of(name), 0, "{name}");
+        }
+        for name in ["android.tonemap.curveRed", "android.tonemap.curveGreen",
+                     "android.tonemap.curveBlue", "android.statistics.lensShadingCorrectionMap"] {
+            assert_eq!(type_of(name), 2, "{name}");
+        }
+        assert_eq!(type_of("android.statistics.faceRectangles"), 1);
+        assert_eq!(type_of("android.sensor.rollingShutterSkew"), 3);
+        assert_eq!(type_of("android.request.availablePhysicalCameraRequestKeys"), 1);
+        assert_eq!(type_of("android.request.characteristicKeysNeedingPermission"), 1);
+        assert_eq!(type_of("android.distortionCorrection.availableModes"), 1);
     }
     #[test]
     fn stream_configurations_are_int32() {
