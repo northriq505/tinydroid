@@ -998,13 +998,13 @@ pub fn list(vm: &mut Vm, p: &str) -> Result<Vec<String>, i32> {
     let q = own(vm, &norm(p));
     if made(&q) { return match folder(vm, &q) { Some(v) => Ok(v), None => stat_path(vm, &q, true).and(Err(20)) }; }
     let mut v = vm.ext.files.list(p)?;
-    if q == "/system/bin" { for n in crate::adb::cmds::tools() { if !v.iter().any(|x| x == n) { v.push(n.into()); } } }
+    if q == "/system/bin" { for n in crate::adb::cmds::tools(vm) { if !v.iter().any(|x| x == n) { v.push(n.into()); } } }
     Ok(v)
 }
 /// The programs of the system are words of the shell. There is a file for whoever looks at one before he starts it: on a phone, too, it is the same for nearly all of them.
 const TOOLS: &str = "/system/bin/toybox";
 fn tool(vm: &mut Vm, p: &str) -> bool {
-    if !p.strip_prefix("/system/bin/").is_some_and(|n| crate::adb::cmds::tools().any(|x| x == n)) { return false; }
+    if !p.strip_prefix("/system/bin/").is_some_and(|n| crate::adb::cmds::tools(vm).iter().any(|x| *x == n)) { return false; }
     vm.ext.files.synth.entry(TOOLS.into()).or_insert_with(|| std::rc::Rc::new(exe(&[])));
     true
 }

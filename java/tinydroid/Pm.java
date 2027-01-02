@@ -131,6 +131,10 @@ public abstract class Pm extends IPackageManager.Stub {
     private boolean has(String lib) { for (String n : made()) if (n.equals(lib)) return true; return false; }
     /** Others see it if they are stores and the like, which ask for that, or so old that nobody had to ask. */
     boolean sees() { return app != null && (app.applicationInfo.targetSdkVersion < 30 || app.requestedPermissions.contains("android.permission.QUERY_ALL_PACKAGES") || home()); }
+    /** This package, for this app: microG's packages stay visible to an app
+        whose profile turns microG on (Tahap 7), as on a microG ROM, even
+        when the app targets Android 11 package visibility. */
+    boolean seesPkg(String n) { return sees() || Gms.on() && Gms.pkg(n); }
     /** Something happened to this app. */
     void changed(String n) { if (app == null || !n.equals(app.packageName)) pkgs.remove(n); }
     /** Where the files of another app lie: on a phone none of these is missing, and apps that list what is installed make a File of each */
@@ -142,7 +146,23 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     PackageParser.Package pkg(String n) {
         PackageParser.Package p = pkgs.get(n);
-        if (p == null && n != null && !"android".equals(n) && sees()) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
+        if (p == null && n != null && !"android".equals(n) && seesPkg(n)) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
+        if (p == null && Gms.spoof(n) && !Gms.GMS.equals(n)) {
+            // microG is installed but its Companion/GSF is not: present the
+            // package the way microG does, with Google's signature, so apps
+            // that check for the store/framework find them. No code behind
+            // it; installing the real Companion replaces this.
+            p = new PackageParser.Package(n);
+            p.mVersionCode = 1; p.mVersionName = "1";
+            ApplicationInfo ai = p.applicationInfo;
+            ai.packageName = n; ai.processName = n; ai.uid = UID + 1; ai.targetSdkVersion = 30;
+            ai.nonLocalizedLabel = Gms.VENDING.equals(n) ? "microG Companion" : "Google Services Framework";
+            ai.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
+            ai.enabled = true;
+            p.mSigningDetails = new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null);
+            place(ai, "/system/app/" + n + ".apk");
+            pkgs.put(n, p);
+        }
         if (p == null && "android".equals(n)) {
             try {
                 p = new PackageParser().parsePackage(new File("/system/framework/framework-res.apk"), 0);
@@ -178,6 +198,9 @@ public abstract class Pm extends IPackageManager.Stub {
     /** What a package says about a permission that it has made */
     static PermissionInfo permission(PackageParser.Package p, String n) { if (p != null) for (PackageParser.Permission x : p.permissions) if (x.info.name.equals(n)) return x.info; return null; }
     int perm(String name, String pkg) {
+        // microG's self-check: signature spoofing is granted to microG's
+        // own packages when the running app's profile turns microG on
+        if ("android.permission.FAKE_PACKAGE_SIGNATURE".equals(name) && Gms.on() && Gms.pkg(pkg)) return 0;
         PackageParser.Package p = pkg(pkg);
         if (p == null) return -1;
         if ("android".equals(pkg) || p == app && Probe.may(name)) return 0;
@@ -199,7 +222,14 @@ public abstract class Pm extends IPackageManager.Stub {
         if ((flags & 0x1000) != 0) for (String s : p.requestedPermissions) if (perm(s, n) == 0) g.add(s);
         // as long as nobody says so, it does not matter whether a component could run before the user unlocks the phone
         if ((flags & (PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE)) == 0) flags |= PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
-        return PackageParser.generatePackageInfo(p, null, flags, installed, installed, g, st, 0);
+        PackageInfo pi = PackageParser.generatePackageInfo(p, null, flags, installed, installed, g, st, 0);
+        if (pi != null && Gms.spoof(n)) {
+            // signature spoofing for microG (Tahap 7): present Google's
+            // certificate, as a microG ROM's PackageManager does
+            if (pi.signatures != null) pi.signatures = new Signature[] { Gms.google() };
+            if (pi.signingInfo != null) pi.signingInfo = new SigningInfo(new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null));
+        }
+        return pi;
     }
     public PackageInfo getPackageInfoVersioned(VersionedPackage v, int flags, int user) { return getPackageInfo(v.getPackageName(), flags, user); }
     /** The groups of Linux that come with permissions: the one that may open sockets (AID_INET) */
@@ -241,11 +271,12 @@ public abstract class Pm extends IPackageManager.Stub {
         if ((flags & (PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES)) != 0) {
             PackageParser.Package q = new PackageParser.Package(a.pkg);
             sign(q, a.file);
-            if (q.mSigningDetails.signatures != null) { if ((flags & PackageManager.GET_SIGNATURES) != 0) p.signatures = q.mSigningDetails.signatures.clone(); if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) p.signingInfo = new SigningInfo(q.mSigningDetails); }
+            if (Gms.spoof(a.pkg)) { if ((flags & PackageManager.GET_SIGNATURES) != 0) p.signatures = new Signature[] { Gms.google() }; if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) p.signingInfo = new SigningInfo(new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null)); }
+            else if (q.mSigningDetails.signatures != null) { if ((flags & PackageManager.GET_SIGNATURES) != 0) p.signatures = q.mSigningDetails.signatures.clone(); if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) p.signingInfo = new SigningInfo(q.mSigningDetails); }
         }
         return p;
     }
-    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); else if (Gms.on()) for (String n : new String[] { Gms.GMS, Gms.GSF, Gms.VENDING }) { PackageInfo pi = getPackageInfo(n, flags, 0); if (pi != null && !n.equals(app.packageName)) l.add(pi); } l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
@@ -266,13 +297,22 @@ public abstract class Pm extends IPackageManager.Stub {
     /** Code is interpreted from the file that it is in, there is nothing to prepare. */
     public void registerDexModule(String pkg, String path, boolean shared, android.content.pm.IDexModuleRegisterCallback cb) { if (cb != null) try { cb.onDexModuleRegistered(path, true, "Dex module registered successfully"); } catch (android.os.RemoteException e) { } }
     public boolean isPackageAvailable(String n, int user) { return pkg(n) != null; }
-    public int checkSignatures(String a, String b) { return !there(a) || !there(b) ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : a.equals(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH; }
+    public int checkSignatures(String a, String b) { return !there(a) || !there(b) ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : a.equals(b) || Gms.spoof(a) && Gms.spoof(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH; }
     public int checkUidSignatures(int a, int b) { return a == b ? 0 : -3; }
     private static boolean signed(PackageParser.Package p, byte[] cert, int type) { return p != null && (type == PackageManager.CERT_INPUT_RAW_X509 ? p.mSigningDetails.hasCertificate(cert) : type == PackageManager.CERT_INPUT_SHA256 && p.mSigningDetails.hasSha256Certificate(cert)); }
-    public boolean hasSigningCertificate(String n, byte[] cert, int type) { return signed(pkg(n), cert, type); }
+    public boolean hasSigningCertificate(String n, byte[] cert, int type) {
+        if (Gms.spoof(n) && cert != null) {
+            byte[] g = Gms.google().toByteArray();
+            try {
+                if (type == PackageManager.CERT_INPUT_RAW_X509 && java.util.Arrays.equals(cert, g)) return true;
+                if (type == PackageManager.CERT_INPUT_SHA256 && java.util.Arrays.equals(cert, java.security.MessageDigest.getInstance("SHA-256").digest(g))) return true;
+            } catch (java.security.GeneralSecurityException e) { }
+        }
+        return signed(pkg(n), cert, type);
+    }
     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
     /** Does the app that asks know this package? */
-    private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || sees() && Apps.find(n) != null; }
+    private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || seesPkg(n) && (Apps.find(n) != null || Gms.spoof(n)); }
     public String getInstallerPackageName(String n) {
         // (stores ask about one app after the other, and to look for one takes a file for each that is installed: once is enough)
         Apps.App a = sees() || app != null && app.packageName.equals(n) ? Apps.find(n) : null;
@@ -469,7 +509,26 @@ public abstract class Pm extends IPackageManager.Stub {
         public void startActivityAsUser(android.app.IApplicationThread c, String from, String feat, ComponentName n, android.graphics.Rect at, android.os.Bundle o, android.os.UserHandle u) { Atm.get().start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(n).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), null, null, -1, null, o); }
     }
     List<ResolveInfo> receivers(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.receivers, i, type, flags, l, act); return l; }
-    List<ResolveInfo> services(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.services, i, type, flags, l, srv); return l; }
+    List<ResolveInfo> services(Intent i, String type, int flags) {
+        ArrayList<ResolveInfo> l = new ArrayList<>();
+        if (app != null) find(app.services, i, type, flags, l, srv);
+        // Tahap 7: with microG on and installed, its services resolve, so
+        // Play-services availability checks pass. Binding still needs
+        // microG's own process, which Tinydroid does not run beside
+        // another app; that failure stays honest instead of faked.
+        String act = i.getAction();
+        if (l.isEmpty() && Gms.on() && Gms.installed() && (Gms.GMS.equals(i.getPackage()) || act != null && (act.startsWith("com.google.android.gms") || act.startsWith("com.google.android.c2dm") || act.equals("com.google.android.gms.auth.api.signin.service.START")))) {
+            ResolveInfo r = new ResolveInfo();
+            ServiceInfo si = r.serviceInfo = new ServiceInfo();
+            si.packageName = Gms.GMS;
+            si.name = i.getComponent() != null ? i.getComponent().getClassName() : "org.microg.gms";
+            si.processName = Gms.GMS; si.exported = true; si.enabled = true;
+            si.applicationInfo = getApplicationInfo(Gms.GMS, 0, 0);
+            r.match = 0x108000; r.isDefault = true;
+            l.add(r);
+        }
+        return l;
+    }
     public ParceledListSlice queryIntentActivities(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(activities(i, type, flags)); }
     public ParceledListSlice queryIntentReceivers(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(receivers(i, type, flags)); }
     public ParceledListSlice queryIntentServices(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(services(i, type, flags)); }

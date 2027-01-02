@@ -22,6 +22,7 @@ public class Browse extends Activity {
     public static final class Item {
         public File file; public String name, mime; public long size, time; public boolean dir;
         String line() { return dir ? Store.date(time) : Store.size(size) + ", " + Store.date(time); }
+        String where() { File p = file.getParentFile(); return p == null ? "" : p.getPath().replace("/storage/emulated/0", ""); }
     }
     /** Folders one tap away */
     private static String[] places() { return new String[] { "", tr("Storage"), "Download", tr("Downloads"), "Pictures", tr("Pictures"), "DCIM", tr("Camera"), "Movies", tr("Videos"), "Music", tr("Music"), "Documents", tr("Documents"), "Computer", tr("Computer") }; }
@@ -129,8 +130,19 @@ public class Browse extends Activity {
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putString("dir", dir.getPath()); b.putInt("sort", sort); ArrayList<String> m = new ArrayList<>(); for (File f : marked) m.add(f.getPath()); b.putStringArrayList("marked", m); }
     @Override public void onBackPressed() { if (!up()) super.onBackPressed(); }
     /** One folder up; false at the top. */
-    protected boolean up() { if (dir.equals(Store.ROOT) || dir.getParentFile() == null) return false; File c = dir; go(dir.getParentFile()); for (int i = 0; i < items.size(); i++) if (items.get(i).file.equals(c)) list.setSelection(Math.max(0, i - 3)); return true; }
-    public void go(File d) { dir = d; drop(); fill(); list.setSelection(0); }
+    protected boolean up() { if (found != null) { found = null; fill(); return true; } if (dir.equals(Store.ROOT) || dir.getParentFile() == null) return false; File c = dir; go(dir.getParentFile()); for (int i = 0; i < items.size(); i++) if (items.get(i).file.equals(c)) list.setSelection(Math.max(0, i - 3)); return true; }
+    public void go(File d) { dir = d; found = null; drop(); fill(); list.setSelection(0); }
+    /** Search results standing in for a folder (Tahap 7 file manager). */
+    protected String found;
+    public void showFound(String what, ArrayList<Item> hits) {
+        found = what;
+        items.clear(); items.addAll(hits);
+        path.setText(tr("Search: {0}", what));
+        none.setText(tr("No files here yet"));
+        none.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+        rows.notifyDataSetChanged();
+        list.setSelection(0);
+    }
     public void fill() {
         while (!dir.isDirectory() && !dir.equals(Store.ROOT)) dir = dir.getParentFile();
         String[] l = dir.list();
@@ -181,7 +193,7 @@ public class Browse extends Activity {
             int w = getWidth() - z - dp(56), l = back ? x - dp(16) : x + z + dp(16);
             Paint.Align a = back ? Paint.Align.RIGHT : Paint.Align.LEFT; t.setTextAlign(a); s.setTextAlign(a);
             c.drawText(TextUtils.ellipsize(i.name, t, w, TextUtils.TruncateAt.MIDDLE).toString(), l, dp(28), t);
-            c.drawText(i.line(), l, dp(47), s);
+            c.drawText(found != null ? i.where() : i.line(), l, dp(47), s);
         }
     }
     /** A folder, or a sheet with the ending of the name on it. */

@@ -212,6 +212,19 @@ that begin with java, host, lang, apps or tools are complete.
       Copyright (C) 2017-2018 The Android Open Source Project
     Licence: [Apache-2.0]
 
+  Android Open Source Project, DocumentsUI file-manager arrangement (Tahap 7): places,
+    list rows with a 40dp icon, sort/search/storage entries, followed in
+    java/tinydroid/Browse.java and apps/home Files.java. Values and arrangement
+    followed, code written for Tinydroid; the DocumentsUI APK is not included.
+      Copyright (C) 2013-2020 The Android Open Source Project
+    Licence: [Apache-2.0]
+
+  microG (Tahap 7): no microG code is included. java/tinydroid/Gms.java follows the
+    signature-spoofing arrangement microG documents for ROMs (an installed microG
+    presents Google's public Android signing certificate, SHA-1
+    38918a453d07199354f8b19af05ec6562ced5788); the certificate is Google's public
+    certificate, not a key. No proprietary Google Play services code is included.
+
   bionic: texts for error numbers in natives/io.rs
       Copyright (C) 2012 The Android Open Source Project [BSD-2-Clause]
       Copyright (C) 1995, 1996, 1997, and 1998 WIDE Project. All rights reserved. [BSD-3-Clause]

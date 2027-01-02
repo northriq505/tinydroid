@@ -1407,3 +1407,24 @@ Diizinkan saat pemasangan
 
 A change applies the next time the app opens.
 Perubahan berlaku saat aplikasi dibuka lagi.
+
+Search: {0}
+Pencarian: {0}
+
+Search
+Cari
+
+{0} free of {1}
+{0} kosong dari {1}
+
+Window size
+Ukuran jendela
+
+Picture-in-picture (small window)
+Picture-in-picture (jendela kecil)
+
+Fake root (presentation only)
+Root palsu (hanya tampilan)
+
+microG (Play services)
+microG (layanan Play)

@@ -84,8 +84,47 @@ public class Files extends Browse {
         for (int k = 0; k < 3; k++) { int q = k; m.getMenu().add((sort == k ? "✓ " : "") + n[k]).setOnMenuItemClickListener(x -> { sort = q; fill(); return true; }); }
         m.getMenu().add(tr("New folder")).setOnMenuItemClickListener(x -> { ask(tr("New folder"), "", tr("Create"), s -> { if (!new File(dir, Store.clean(s)).mkdir()) Toast.makeText(this, tr("The folder can't be created"), 0).show(); fill(); }); return true; });
         m.getMenu().add(tr("Select all")).setOnMenuItemClickListener(x -> { for (Item i : items) marked.add(i.file); bar(); refresh(); return true; });
+        m.getMenu().add(tr("Search")).setOnMenuItemClickListener(x -> { ask(tr("Search"), "", tr("Search"), q -> search(q)); return true; });
+        m.getMenu().add(tr("Storage")).setOnMenuItemClickListener(x -> { storage(); return true; });
         m.getMenu().add(tr("Open folder on the computer")).setOnMenuItemClickListener(x -> { Sys.host("reveal " + dir.getPath()); return true; });
         m.show();
+    }
+    /** By name, under this folder, folders first; at most 200 hits. */
+    private void search(String q) {
+        File from = dir;
+        String needle = q.toLowerCase(java.util.Locale.ROOT);
+        new Thread(() -> {
+            ArrayList<Item> hits = new ArrayList<>();
+            ArrayDeque<File> walk = new ArrayDeque<>();
+            walk.add(from);
+            while (!walk.isEmpty() && hits.size() < 200) {
+                File d = walk.poll();
+                String[] l = d.list();
+                if (l == null) continue;
+                for (String n : l) {
+                    if (n.startsWith(".")) continue;
+                    File f = new File(d, n);
+                    boolean isDir = f.isDirectory();
+                    if (isDir) walk.add(f);
+                    if (n.toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                        Item i = new Item();
+                        i.file = f; i.name = n; i.dir = isDir; i.size = f.length(); i.time = f.lastModified(); i.mime = isDir ? "" : Store.mime(n);
+                        hits.add(i);
+                        if (hits.size() >= 200) break;
+                    }
+                }
+            }
+            hits.sort((a, b) -> a.dir != b.dir ? (a.dir ? -1 : 1) : a.name.compareToIgnoreCase(b.name));
+            runOnUiThread(() -> { if (!isDestroyed()) { marked.clear(); bar(); showFound(q, hits); } });
+        }, "files-search").start();
+    }
+    /** How full the guest storage is, and the Computer share beside it. */
+    private void storage() {
+        long total = Store.ROOT.getTotalSpace(), free = Store.ROOT.getUsableSpace();
+        String s = tr("Storage") + ": " + tr("{0} free of {1}", Store.size(free), Store.size(total));
+        File pc = new File(Store.ROOT, "Computer");
+        if (pc.isDirectory()) s += "\n" + tr("Computer") + ": " + tr("{0} free of {1}", Store.size(pc.getUsableSpace()), Store.size(pc.getTotalSpace()));
+        new AlertDialog.Builder(this).setTitle(tr("Storage")).setMessage(s).setPositiveButton(tr("Close"), null).show();
     }
     interface Said { void say(String s); }
     private void ask(String title, String was, String ok, Said r) {
