@@ -25,6 +25,10 @@ import android.util.Log;
  */
 public final class GmsProvider extends ContentProvider {
     static IContentProvider make(ProviderInfo p) {
+        if (p == null || p.authority == null || p.authority.isEmpty()) {
+            Log.w("tinydroid", "built-in gms provider without authority refused package=" + (p == null ? null : p.packageName));
+            return null;
+        }
         try {
             GmsProvider cp = new GmsProvider();
             Context c = Boot.thread.getSystemContext();
@@ -35,10 +39,17 @@ public final class GmsProvider extends ContentProvider {
         } catch (Throwable e) { Log.w("tinydroid", "built-in gms provider " + p.authority, e); return null; }
     }
     public boolean onCreate() {
-        Log.i("tinydroid", "built-in gms provider created package=" + getContext().getPackageName());
+        String auth = null;
+        try {
+            java.lang.reflect.Field f = ContentProvider.class.getDeclaredField("mAuthority");
+            f.setAccessible(true);
+            auth = (String) f.get(this);
+        } catch (Throwable e) { }
+        Log.i("tinydroid", "built-in gms provider created authority=" + auth + " package=" + getContext().getPackageName());
         return true;
     }
     public Cursor query(Uri u, String[] cols, String sel, String[] args, String sort) {
+        Log.i("tinydroid", "built-in gms provider query authority=" + u.getAuthority());
         return new MatrixCursor(cols == null || cols.length == 0 ? new String[] { "name", "value" } : cols);
     }
     public String getType(Uri u) { return null; }
@@ -46,4 +57,7 @@ public final class GmsProvider extends ContentProvider {
     public int delete(Uri u, String sel, String[] args) { return 0; }
     public int update(Uri u, ContentValues v, String sel, String[] args) { return 0; }
     public Bundle call(String method, String arg, Bundle extras) { return new Bundle(); }
+    public android.os.ParcelFileDescriptor openFile(Uri u, String mode) throws java.io.FileNotFoundException {
+        throw new java.io.FileNotFoundException("no file for " + u.getAuthority());
+    }
 }

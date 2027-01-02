@@ -166,8 +166,13 @@ public final class Store {
         if (auth.equals(Texts.SMS) || auth.equals(Texts.MMS)) auth = Texts.BOTH;
         ContentProvider p = live.get(auth);
         if (p == null) {
-            p = auth.equals(People.AUTH) ? new People() : auth.equals(Dates.AUTH) ? new Dates() : auth.equals(Calls.AUTH) || auth.equals(Calls.BLOCKED) ? new Calls(auth.equals(Calls.BLOCKED)) : auth.equals(Texts.BOTH) ? new Texts() : auth.equals("user_dictionary") ? new Words() : auth.equals(DOCS) ? new Docs() : auth.equals(MEDIA) ? new Media() : new Loads();
             ProviderInfo i = info(auth);
+            // never attach a provider with no ProviderInfo: its authority
+            // would stay null and the first query would crash in
+            // validateIncomingAuthority (the fix3 GmsProvider bug, which
+            // arrived here only because its class name starts tinydroid.)
+            if (i == null) { android.util.Log.w("tinydroid", "no system provider for authority=" + auth); return null; }
+            p = auth.equals(People.AUTH) ? new People() : auth.equals(Dates.AUTH) ? new Dates() : auth.equals(Calls.AUTH) || auth.equals(Calls.BLOCKED) ? new Calls(auth.equals(Calls.BLOCKED)) : auth.equals(Texts.BOTH) ? new Texts() : auth.equals("user_dictionary") ? new Words() : auth.equals(DOCS) ? new Docs() : auth.equals(MEDIA) ? new Media() : new Loads();
             if (auth.equals(Texts.BOTH)) i.authority = Texts.BOTH + ";" + Texts.SMS + ";" + Texts.MMS;
             p.attachInfo(Boot.thread.getSystemContext(), i);
             live.put(auth, p);
@@ -176,7 +181,17 @@ public final class Store {
     }
 
     // ---- screens of the system, which run in the process of the app ----
-    static boolean ours(String cls) { return cls.startsWith("tinydroid."); }
+    /** Only the system table providers above, by exact class: a bare
+        tinydroid. prefix also matches tinydroid.GmsProvider, which is
+        not one of these and must go through Am's microG path. */
+    static boolean ours(String cls) {
+        switch (cls) {
+            case "tinydroid.People": case "tinydroid.Dates": case "tinydroid.Calls":
+            case "tinydroid.Texts": case "tinydroid.Words": case "tinydroid.Docs":
+            case "tinydroid.Media": case "tinydroid.Loads": return true;
+            default: return false;
+        }
+    }
     /** Those that can be asked for by name */
     private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Cam", "tinydroid.Whom", "tinydroid.Install", Place.PAGE);
     static ActivityInfo screen(String cls) {
