@@ -11,7 +11,7 @@ import android.os.RemoteException;
 import android.util.Log;
 
 /**
- * Tinydroid's built-in GMS service stub (Tahap 7 fix1): with no microG
+ * Tinydroid's GMS service stub (Tahap 7 fix1): with no microG
  * APK installed, binds to GMS services (gass, telemetry, mobstore and
  * the general GmsClient actions, under Google's names or a renamed
  * family's) still connect and are answered here, so availability
@@ -31,19 +31,19 @@ public final class GmsService extends Service {
     private IBinder binder;
     public void onCreate() {
         super.onCreate();
-        Log.w("tinydroid", "built-in gms service created package=" + getPackageName());
+        Log.w("tinydroid", "gms stub service created package=" + getPackageName());
     }
     public int onStartCommand(Intent i, int flags, int startId) {
-        Log.w("tinydroid", "built-in gms service start package=" + getPackageName() + " action=" + (i == null ? null : i.getAction()));
+        Log.w("tinydroid", "gms stub service start package=" + getPackageName() + " action=" + (i == null ? null : i.getAction()));
         return START_NOT_STICKY;
     }
     public IBinder onBind(Intent i) {
         final String act = i == null ? "" : String.valueOf(i.getAction());
-        Log.w("tinydroid", "built-in gms service bind package=" + getPackageName() + " action=" + act);
+        Log.w("tinydroid", "gms stub service bind package=" + getPackageName() + " action=" + act);
         if (binder == null) binder = new Binder() {
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
                 if (code == INTERFACE_TRANSACTION) { reply.writeString(act); return true; }
-                Log.w("tinydroid", "built-in gms service transact action=" + act + " code=" + code);
+                Log.w("tinydroid", "gms stub service transact action=" + act + " code=" + code);
                 if (reply != null) {
                     reply.writeNoException();
                     // the auth service (IAuthManagerService) answers

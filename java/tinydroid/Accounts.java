@@ -13,6 +13,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
+import static tinydroid.Sys.tr;
+
 /**
  * The account manager. Apps keep here who has signed in with them: a name, and passwords, tokens and whatever else belongs to it. All of
  * that lies in a file that no app can open (`vault`), and a process has in its memory only what its app may see: its own accounts and
@@ -113,8 +115,8 @@ public abstract class Accounts extends IAccountManager.Stub {
         PackageManager pm = ((Context) Boot.thread.getSystemContext()).getPackageManager();
         java.util.ArrayList<ServiceInfo> found = new java.util.ArrayList<>();
         for (ResolveInfo r : Pm.get().services(new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT), null, PackageManager.GET_META_DATA)) found.add(r.serviceInfo);
-        // microG's authenticator (built-in since fix5, or one the user
-        // installed renamed): it is not a service of the running app,
+        // microG's authenticator (the microG the user installed, under
+        // whichever family name): not a service of the running app,
         // so the query above never sees it while another app asks.
         // Without it addAccount/getAuthToken ended in bind failure and
         // no Google sign-in page ever opened.
@@ -186,8 +188,8 @@ public abstract class Accounts extends IAccountManager.Stub {
             }
         return l.toArray(new Account[0]);
     }
-    /** The accounts an app with microG on may see, for the built-in
-        GMS provider/service stubs; empty, never null, when signed out. */
+    /** The accounts an app with microG on may see, for the GMS
+        provider/service stubs; empty, never null, when signed out. */
     static Account[] visible(String type) {
         Account[] a = get().seen(type == null || type.isEmpty() ? "com.google" : type);
         Log.w("tinydroid", "gms account fetch type=" + type + " count=" + a.length);
@@ -202,8 +204,8 @@ public abstract class Accounts extends IAccountManager.Stub {
         ArrayList<AuthenticatorDescription> l = new ArrayList<>();
         for (Auth a : auths().values()) l.add(a.d);
         // the authenticator types exist with microG on even when no
-        // microG APK is installed (built-in layer); signing in still
-        // needs a real microG, see addAccount below
+        // microG APK is installed (stub layer); signing in needs a
+        // microG the user installed, see addAccount below
         if (Gms.on()) for (String t : Gms.ACCOUNT_TYPES) if (!auths().containsKey(t))
             l.add(new AuthenticatorDescription(t, Gms.installed() ? Gms.installed("gms") : Gms.accountPkg(t), 0, 0, 0, 0, false));
         return l.toArray(new AuthenticatorDescription[0]);
@@ -299,7 +301,7 @@ public abstract class Accounts extends IAccountManager.Stub {
             this.to = to; this.page = page; this.ask = ask; this.seen = seen;
             Auth a = auths().get(type);
             // an app of one microG family asks under its own account
-            // type (app.morphe) while the built-in microG answers as
+            // type (app.morphe) while the installed microG answers as
             // com.google: same authenticator, renamed type
             if (a == null && Gms.on() && Gms.accountType(type)) a = auths().get("com.google");
             if (a == null && Gms.on() && Gms.accountType(type)) for (String t : Gms.ACCOUNT_TYPES) { a = auths().get(t); if (a != null) break; }
@@ -344,8 +346,8 @@ public abstract class Accounts extends IAccountManager.Stub {
     public void addAccount(IAccountManagerResponse r, String type, String kind, String[] want, boolean page, Bundle o) throws RemoteException {
         if (type == null) throw new IllegalArgumentException("accountType is null");
         if (Gms.accountType(type) && Gms.on() && !Gms.pkg(me())) {
-            // sign-in happens in microG itself (built-in since fix5, so
-            // no separate install): its authenticator answers with the
+            // sign-in happens in the microG the user installed: its
+            // authenticator answers with the
             // login page as KEY_INTENT, the user types the password
             // there, and the account is then visible here through
             // seen() above, under whichever family name the app asks.
@@ -354,7 +356,11 @@ public abstract class Accounts extends IAccountManager.Stub {
             String gms = Gms.installed("gms");
             android.util.Log.w("tinydroid", "gms addAccount type=" + type + " package=" + gms);
             if (gms == null) {
-                r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not present");
+                // no microG installed: say so plainly instead of
+                // crashing or silently doing nothing (fix7)
+                android.util.Log.w("tinydroid", "gms addAccount type=" + type + " no microG installed");
+                Sys.host("toast 7000 " + tr("microG is not installed. Install microG yourself, then sign in again."));
+                r.onError(AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION, "microG is not installed. Install microG yourself, then sign in again.");
                 return;
             }
             String authType = "com.google.android.gms".equals(gms) ? "com.google" : "app.morphe.android.gms".equals(gms) ? "app.morphe" : "app.revanced.android.gms".equals(gms) ? "app.revanced" : type;
@@ -389,7 +395,7 @@ public abstract class Accounts extends IAccountManager.Stub {
         Account[] a = seen(type);
         Log.w("tinydroid", "gms account fetch type=" + type + " count=" + a.length);
         // features are the authenticator's to judge; with none
-        // installed (zero-install microG) no account has them, and
+        // installed (stub layer) no account has them, and
         // the answer is still a valid empty KEY_ACCOUNTS bundle,
         // never a bind failure the client reads as accounts null
         boolean ask = f != null && f.length > 0 && a.length > 0 && auths().containsKey(type);

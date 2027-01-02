@@ -86,7 +86,7 @@ public final class Apps {
     }
     static App find(String pkg) {
         for (App a : list()) if (a.pkg.equals(pkg)) return a;
-        // a system app nobody has looked into yet (the built-in microG
+        // a system app nobody has looked into yet (a microG the user installed
         // unpacked into /system/app on first start, fix5): look into it
         // now, so it is found even when an app that needs it is opened
         // before the home screen ever scanned. Only /system/app, so a
@@ -295,7 +295,7 @@ public final class Apps {
     static ActivityInfo info(App a) {
         ActivityInfo i = new ActivityInfo();
         ApplicationInfo p = i.applicationInfo = new ApplicationInfo();
-        p.packageName = i.packageName = a.pkg; p.uid = Pm.UID + 1; p.targetSdkVersion = a.target; p.icon = i.icon = a.icon; p.theme = a.theme; p.processName = i.processName = a.pkg; p.nonLocalizedLabel = i.nonLocalizedLabel = a.label; p.enabled = i.enabled = i.exported = true; p.flags = ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0) | ApplicationInfo.FLAG_HAS_CODE; Pm.place(p, Bundles.base(a.file));
+        p.packageName = i.packageName = a.pkg; p.uid = Gms.spoof(a.pkg) ? Pm.UID : Pm.UID + 1; p.targetSdkVersion = a.target; p.icon = i.icon = a.icon; p.theme = a.theme; p.processName = i.processName = a.pkg; p.nonLocalizedLabel = i.nonLocalizedLabel = a.label; p.enabled = i.enabled = i.exported = true; p.flags = ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0) | ApplicationInfo.FLAG_HAS_CODE; Pm.place(p, Bundles.base(a.file));
         i.name = a.main;
         return i;
     }

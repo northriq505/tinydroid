@@ -4,11 +4,7 @@
 use tinydroid_core::zip::Zip;
 static OWN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/own.zip"));
 /// The last one: what android.icu.text.Transliterator knows, which older images do not have (java/icu: ICU 66.1, Unicode license)
-const FILES: [&str; 5] = ["system/framework/tinydroid.dex", "system/app/home.apk", "apex/com.android.i18n/etc/icu/translit66l.dat",
-    // the built-in microG (Tahap 7 fix5): official microG Services + Companion, Apache-2.0, see NOTICE part 4 and
-    // tools/microg.sh. Unpacked here like the rest, so sign-in works with no separate install; a microG the user
-    // installed under a renamed package stays untouched beside it.
-    "system/app/microg-services.apk", "system/app/microg-companion.apk"];
+const FILES: [&str; 3] = ["system/framework/tinydroid.dex", "system/app/home.apk", "apex/com.android.i18n/etc/icu/translit66l.dat"];
 /// The version it was of, if it had to be put right: for the log
 pub static WAS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// Says which version the image is of, for a glance at each start
@@ -24,6 +20,10 @@ pub fn mend(sys: &str) -> Option<(String, Result<(), String>)> {
         let z = Zip::parse(OWN, "own.zip").ok_or("own.zip")?;
         // up to 0.11.1 the test apps were here, and some antivirus programs did not like them (host/src/win/check.rs)
         let _ = std::fs::remove_dir_all(format!("{sys}/system/etc/check"));
+        // Tahap 7 fix5/fix6 unpacked a bundled microG here; since fix7 microG is one the user
+        // installs himself, so what those versions put here goes again. Only these two names,
+        // which no user install uses: a microG in storage/data/app is never touched.
+        for n in ["microg-services.apk", "microg-companion.apk"] { let _ = std::fs::remove_file(format!("{sys}/system/app/{n}")); }
         // no stamp until all of it is there. The first name is that of older versions: who goes back to one of them needs its files again
         for n in "tinydroid.versi tinydroid.version".split(' ') { let _ = std::fs::remove_file(format!("{sys}/system/etc/{n}")); }
         for f in FILES {

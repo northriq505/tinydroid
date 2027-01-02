@@ -356,7 +356,7 @@ public abstract class Am extends IActivityManager.Stub {
         ProviderInfo p = Pm.get().resolveContentProvider(auth, 0x80, 0);
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
-        // microG first: the built-in stub class is tinydroid.GmsProvider,
+        // microG first: the stub class is tinydroid.GmsProvider,
         // and a name-based "ours" test once sent it down the system
         // provider path, which attached it with no ProviderInfo at all,
         // so its authority stayed null and the first query crashed with
@@ -428,7 +428,7 @@ public abstract class Am extends IActivityManager.Stub {
     public int checkPermissionWithToken(String p, int pid, int uid, IBinder t) { return checkPermission(p, pid, uid); }
     public int checkUriPermission(android.net.Uri u, int pid, int uid, int mode, int user, IBinder t) { return 0; }
     public void getMemoryInfo(ActivityManager.MemoryInfo m) { m.totalMem = android.os.Process.getTotalMemory(); m.availMem = android.os.Process.getFreeMemory(); m.threshold = 32 << 20; m.lowMemory = false; }
-    private ActivityManager.RunningAppProcessInfo proc() { ApplicationInfo a = Pm.get().app.applicationInfo; ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(a.processName, Realm.pid(0), new String[] { a.packageName }); i.uid = Pm.UID; i.importance = 100; i.processState = PROC_TOP; return i; }
+    private ActivityManager.RunningAppProcessInfo proc() { ApplicationInfo a = Pm.get().app.applicationInfo; ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(a.processName, Realm.pid(0), Pm.get().processPackages()); i.uid = Pm.UID; i.importance = 100; i.processState = PROC_TOP; return i; }
     public List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() { ArrayList<ActivityManager.RunningAppProcessInfo> l = new ArrayList<>(Arrays.asList(proc())); for (Realm r : Realm.others()) l.add(r.info()); return l; }
     /** What `pm clear` does, asked for by the app itself: it ends with that. */
     public boolean clearApplicationUserData(String pkg, boolean keep, IPackageDataObserver o, int user) {

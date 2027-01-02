@@ -1428,3 +1428,6 @@ Root palsu (hanya tampilan)
 
 microG (Play services)
 microG (layanan Play)
+
+microG is not installed. Install microG yourself, then sign in again.
+microG belum terinstall. Install microG sendiri, lalu masuk lagi.
