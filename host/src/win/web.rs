@@ -210,7 +210,8 @@ unsafe fn controller_there(h: &Hand, r: usize, ctl: usize) {
         less(h);
         com!(q, 2);
     }
-    if p.ctl3 != 0 { bad("scale", com!(p.ctl3, 31, 0 => i32)); }
+    // bounds are raw pixels of the window, and the scale is ours to say: neither follows the monitor
+    if p.ctl3 != 0 { bad("scale", com!(p.ctl3, 31, 0 => i32)); bad("bounds mode", com!(p.ctl3, 35, 0 => i32)); }
     let Some(w) = &mut s().web else { return };
     if w.job == 0 {
         // it goes when we go, whatever happens to us
@@ -326,6 +327,7 @@ fn place(n: u32) {
         let scale = (k * dev.2 as f64 / 160. * 1000.).round() as i64;
         let old = p.put.replace((part, bounds, scale));
         if old == p.put { return; }
+        eprintln!("web place host device={}x{} dpi={} at={},{},{},{} k={:.3} child={},{},{},{} bounds={},{},{},{} scale={:.3}", dev.0, dev.1, dev.2, at.l, at.t, at.r, at.b, k, part.l, part.t, part.r, part.b, bounds.l, bounds.t, bounds.r, bounds.b, scale as f64 / 1000.);
         if old.map_or(true, |o| o.2 != scale) && p.ctl3 != 0 { bad("scale", com!(p.ctl3, 29, scale as f64 / 1000. => f64)); }
         SetWindowPos(p.wnd, 0, part.l, part.t, part.r - part.l, part.b - part.t, 0x10 | if old.is_none() { 0 } else { 4 });
         if old.map_or(true, |o| o.1 != bounds) { bad("place", com!(p.ctl, 6, bounds => Rect)); }

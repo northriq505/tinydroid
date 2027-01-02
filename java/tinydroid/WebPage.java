@@ -704,13 +704,14 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         g.save();
         g.translate(v.getScrollX(), v.getScrollY());
         if (shown != null && n != 0) {
-            if (Math.abs(shown.getWidth() - w) < 4) g.drawBitmap(shown, 0, Math.round(base * ds), null); else g.drawBitmap(shown, null, new Rect(0, 0, w, h), soft);
+            // a still picture of a covered page fills the view exactly once, whatever size it came back as
+            if (base != 0 && Math.abs(shown.getWidth() - w) < 4) g.drawBitmap(shown, 0, Math.round(base * ds), null); else g.drawBitmap(shown, null, new Rect(0, 0, w, h), soft);
         } else if (broken) sorry(g, w, h);
         g.restore();
         if (WebEngine.own && n != 0) place();
     }
     // where the page lies on the screen, if it is a window of its own: all of it and what can be seen, and whether something of ours is above it
-    private final int[] spot = new int[2], inside = new int[2]; private final Rect part = new Rect(); private String put; private boolean covered, asking;
+    private final int[] spot = new int[2], inside = new int[2]; private final Rect part = new Rect(); private String put, placed; private boolean covered, asking;
     void place() {
         if (!WebEngine.own || !ready) return;
         v.getLocationOnScreen(spot);
@@ -721,6 +722,8 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         boolean aside = v.getDisplay() != null && v.getDisplay().getDisplayId() != 0, over = x && (aside || Wm.get().covers(v.getWindowToken(), part));
         // before it goes, its picture takes its place
         if (over && (aside || !covered)) { if (!asking) { asking = true; if (covered) v.postDelayed(this::still, 400); else still(); } } else if (!over) covered = false;
+        String s = "web place view=" + v.getWidth() + "x" + v.getHeight() + " css=" + cw + "x" + ch + " ds=" + ds + " all=" + spot[0] + "," + spot[1] + "-" + (spot[0] + v.getWidth()) + "," + (spot[1] + v.getHeight()) + " part=" + part.left + "," + part.top + "-" + part.right + "," + part.bottom + " seen=" + x + " over=" + over + " covered=" + covered + " shown=" + (shown == null ? "none" : shown.getWidth() + "x" + shown.getHeight());
+        if (!s.equals(placed)) { placed = s; Log.w("tinydroid", s); }
         put(x && !(over && covered));
     }
     private void put(boolean x) {
@@ -733,6 +736,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         say("Page.captureScreenshot", o("format", "jpeg", "quality", 85), r -> {
             String[] g = r.optString("data").split(" ");
             if (g.length == 2) { shown = Bitmap.createBitmap(Math.min(4096, Integer.parseInt(g[0])), Math.min(8192, Integer.parseInt(g[1])), Bitmap.Config.ARGB_8888); WebEngine.into(n, shown); }
+            Log.w("tinydroid", "web still picture=" + (g.length == 2 ? g[0] + "x" + g[1] : "same") + " view=" + v.getWidth() + "x" + v.getHeight() + " css=" + cw + "x" + ch + " ds=" + ds);
             asking = false; covered = true;
             v.invalidate();
             place();
@@ -806,6 +810,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         String t = a == 0 || a == 5 ? "touchStart" : a == 2 ? "touchMove" : a == 1 || a == 6 ? "touchEnd" : a == 3 ? "touchCancel" : null;
         if (t == null) return;
         JSONArray l = new JSONArray();
+        if (a == 0 || a == 5) Log.w("tinydroid", "web touch guest=" + Math.round(e.getX()) + "," + Math.round(e.getY()) + " css=" + Math.round(e.getX() / ds) + "," + Math.round(e.getY() / ds - base) + " view=" + v.getWidth() + "x" + v.getHeight() + " ds=" + ds + " own=" + WebEngine.own + " covered=" + covered);
         if (a == 0 || a == 5 || a == 2) for (int i = 0; i < e.getPointerCount(); i++) l.put(o("x", (double) (e.getX(i) / ds), "y", (double) (e.getY(i) / ds - base), "id", e.getPointerId(i)));
         say("Input.dispatchTouchEvent", o("type", t, "touchPoints", l), d);
     }
