@@ -162,7 +162,7 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     PackageParser.Package pkg(String n) {
         PackageParser.Package p = pkgs.get(n);
-        if (p == null && n != null && !"android".equals(n) && seesPkg(n)) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
+        if (p == null && n != null && !"android".equals(n) && seesPkg(n)) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = Gms.spoof(n) ? UID : UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
         if (p == null && Gms.spoof(n)) {
             // microG is installed under some name, but not this one: an
             // app that looks for its own family's name (Morphe looks for
@@ -175,17 +175,17 @@ public abstract class Pm extends IPackageManager.Stub {
             Apps.App real = behind == null ? null : Apps.find(behind);
             if (real == null) { String g = Gms.installed("gms"); real = g == null ? null : Apps.find(g); }
             p = new PackageParser.Package(n);
-            // with nothing installed the built-in layer presents a
+            // with nothing installed the stub layer presents a
             // current Play-services-scale version, so version gates
             // pass signed-out; an installed microG presents its own
             p.mVersionCode = real == null ? 255070366 : real.code; p.mVersionName = real == null ? "25.50.70" : real.version;
             ApplicationInfo ai = p.applicationInfo;
-            ai.packageName = n; ai.processName = n; ai.uid = UID + 1; ai.targetSdkVersion = 30; ai.minSdkVersion = 21;
+            ai.packageName = n; ai.processName = n; ai.uid = UID; ai.targetSdkVersion = 30; ai.minSdkVersion = 21;
             ai.nonLocalizedLabel = "vending".equals(Gms.role(n)) ? "microG Companion" : "gsf".equals(Gms.role(n)) ? "Google Services Framework" : "microG Services";
             ai.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE;
             ai.enabled = true;
             p.mSigningDetails = new PackageParser.SigningDetails(new Signature[] { Gms.google() }, 3, null, null);
-            // With no microG installed the built-in stub still needs a
+            // With no microG installed the stub still needs a
             // source that exists: ActivityThread creates the service
             // with a package context from sourceDir, and a made-up
             // /system/app/<pkg>.apk left its resources null, which
@@ -362,21 +362,47 @@ public abstract class Pm extends IPackageManager.Stub {
         [app.morphe.android.gms]" because only the running app was
         named. With microG off nothing is added, and no other app's
         package is ever claimed. */
+    /** The packages of this process, the app first. With microG on the
+        presented microG packages run in this process beside the app,
+        so they belong in its pkgList too (Am.proc, Realm.info): microG
+        0.3.19 PackageUtils.getAndCheckPackage asks
+        packageFromProcessId first and only falls back to
+        getPackagesForUid when the process names more than one
+        package. Fix6 named them for the uid but left the process
+        naming the app alone, so microG took the app as the answer
+        and crashed Morphe again with the same "UID [10085] is not
+        related to packageName [app.morphe.android.gms] (seems to be
+        app.morphe.android.youtube)". With microG off the process is
+        the app alone, exactly as before. */
+    String[] processPackages() {
+        if (app == null) return new String[0];
+        if (!Gms.on()) return new String[] { app.packageName };
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        l.add(app.packageName);
+        for (String n : Gms.ALL) if (!l.contains(n)) l.add(n);
+        if (gmsPermLog.add("process")) android.util.Log.w("tinydroid", "gms process packages first=" + l.get(0) + " packages=" + l.size() + " related=" + (l.size() - 1) + " microG packages");
+        return l.toArray(new String[0]);
+    }
     public String[] getPackagesForUid(int uid) {
         if (uid == 1000) return new String[] { "android" };
         if (app == null || uid != UID && uid != UID + 1) return null;
         if (!Gms.on()) return uid == UID ? new String[] { app.packageName } : null;
-        java.util.ArrayList<String> l = new java.util.ArrayList<>();
-        l.add(app.packageName);
-        for (String n : Gms.ALL) if (!l.contains(n)) l.add(n);
-        if (gmsPermLog.add("uid " + uid)) android.util.Log.w("tinydroid", "gms uid packages uid=" + uid + " app=" + app.packageName + " related=" + (l.size() - 1) + " microG packages");
-        return l.toArray(new String[0]);
+        String[] l = processPackages();
+        if (gmsPermLog.add("uid " + uid)) android.util.Log.w("tinydroid", "gms uid packages uid=" + uid + " first=" + l[0] + " packages=" + l.length + " related=" + (l.length - 1) + " microG packages");
+        return l;
     }
     // whoever gives a list gets as many answers
     public String[] getNamesForUids(int[] u) { String[] r = new String[u.length]; for (int i = 0; i < r.length; i++) r[i] = getNameForUid(u[i]); return r; }
     public String[] currentToCanonicalPackageNames(String[] n) { return n.clone(); }
     public String[] canonicalToCurrentPackageNames(String[] n) { return n.clone(); }
-    public String getNameForUid(int uid) { String[] p = getPackagesForUid(uid); return p == null ? null : p[0]; }
+    public String getNameForUid(int uid) {
+        String[] p = getPackagesForUid(uid);
+        String n = p == null ? null : p[0];
+        // the first package stays the app: microG's
+        // firstPackageFromUserId and getCallingPackage fall back to it
+        if (Gms.on() && n != null && gmsPermLog.add("name " + uid)) android.util.Log.w("tinydroid", "gms name for uid uid=" + uid + " name=" + n);
+        return n;
+    }
     /** What is remembered about an app, without reading its manifest; who signed it only if that is asked. */
     private static PackageInfo brief(Apps.App a, int flags) {
         PackageInfo p = new PackageInfo();
@@ -534,7 +560,7 @@ public abstract class Pm extends IPackageManager.Stub {
         // of the same kind, renamed to the asked-for authority, or a
         // presented one when the installed build has none by that kind.
         // The info lookup must not fail: with a microG installed its
-        // own provider answers, with none Tinydroid's built-in does.
+        // own provider answers, with none the Tinydroid stub does.
         String want = Gms.providerPkg(auth);
         if (want != null && Gms.spoof(want)) {
             String kind = auth.substring(want.length());
@@ -547,7 +573,7 @@ public abstract class Pm extends IPackageManager.Stub {
                 pi.applicationInfo = getApplicationInfo(want, 0, 0);
                 return pi;
             }
-            // the built-in provider stub, a real Tinydroid class, so
+            // the provider stub, a real Tinydroid class, so
             // whoever instantiates it by name finds it in the dex
             return gmsProvider(want, "tinydroid.GmsProvider", auth);
         }

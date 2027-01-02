@@ -3,17 +3,16 @@ package tinydroid;
 import android.content.pm.Signature;
 
 /**
- * microG support (Tahap 7). Since fix5 the official microG Services
- * (GmsCore) and Companion are built in: they ride inside the program
- * (own.zip, tools/microg.sh, Apache-2.0, NOTICE part 4) and are
- * unpacked into /system/app on first start, so an app whose profile
- * turns microG on can sign in to a Google account with no separate
- * install, whichever Google/microG family name it asks for
+ * microG support (Tahap 7). microG is not bundled (fix7: the bundle
+ * made the program seven times bigger, so it went again): the user
+ * installs a microG himself -- Morphe, ReVanced or the official
+ * build -- and that installed microG is what answers, whichever
+ * Google/microG family name an app asks for
  * (com.google.android.gms, app.morphe.android.gms,
- * app.revanced.android.gms and their gsf/vending kin). A microG the
- * user installed himself under a renamed package stays untouched
- * beside it; the built-in one answers first, so the behaviour is the
- * same on every machine. What Tinydroid adds, only for an app whose
+ * app.revanced.android.gms and their gsf/vending kin). With none
+ * installed a light stub layer still answers the signed-out gates
+ * and sign-in asks for an install instead of crashing. What
+ * Tinydroid adds, only for an app whose
  * profile turns microG on, is what a microG ROM adds: those packages
  * stay visible even when the app targets Android 11+ package
  * visibility, and microG presents Google's signing certificate, so
@@ -58,16 +57,15 @@ final class Gms {
     /** The profile of the running app asks for microG. */
     static boolean on() { return Prefs.gms(); }
     private static final java.util.HashMap<String, String> found = new java.util.HashMap<>();
-    /** The microG of this role, whichever family it is: the built-in
-        official one first (it is in /system/app and ALL names Google's
-        first), else one the user installed under a renamed package.
+    /** The microG of this role, whichever family the user installed
+        (ALL names Google's first, then Morphe, then ReVanced).
         Remembered for this process: Apps.find walks what is installed,
         and asking it for every bind made Morphe's taps crawl. */
     static String installed(String role) {
         synchronized (found) {
             if (found.containsKey(role)) return found.get(role);
             String r = null;
-            for (String n : ALL) if (role.equals(role(n))) { Apps.App a = Apps.find(n); if (a != null) { r = n; android.util.Log.w("tinydroid", "gms " + role + " present package=" + n + " version=" + a.version + (a.system ? " built-in" : " installed")); break; } }
+            for (String n : ALL) if (role.equals(role(n))) { Apps.App a = Apps.find(n); if (a != null) { r = n; android.util.Log.w("tinydroid", "gms " + role + " present package=" + n + " version=" + a.version + " installed"); break; } }
             found.put(role, r);
             return r;
         }
@@ -82,12 +80,10 @@ final class Gms {
         return Apps.find(n) != null ? n : installed(r);
     }
     /** May this package present Google's signature to the running app?
-        Yes whenever the profile turns microG on: Tinydroid carries a
-        built-in GMS compatibility layer, so the packages, providers
-        and service binds answer with no microG APK installed at all.
-        The built-in microG stands behind the answers (its code, its
-        account flow); the stub layer is only the fallback for a role
-        or class the built-in build does not have. */
+        Yes whenever the profile turns microG on: the packages,
+        providers and service binds answer from the microG the user
+        installed; with none installed the light stub layer answers
+        the signed-out gates, and sign-in asks for an install. */
     static boolean spoof(String n) { return on() && pkg(n); }
     /** Is this authority one of microG's (gsf.gservices, gms.chimera,
         and their kin), under any family name? Returns the package the

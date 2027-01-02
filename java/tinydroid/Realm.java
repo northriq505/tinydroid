@@ -275,5 +275,5 @@ final class Realm {
     }
 
     /** For ActivityManager.getRunningAppProcesses */
-    ActivityManager.RunningAppProcessInfo info() { ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(name, pid, new String[] { Pm.get().app.packageName }); i.uid = Pm.UID; i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE; return i; }
+    ActivityManager.RunningAppProcessInfo info() { ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(name, pid, Pm.get().processPackages()); i.uid = Pm.UID; i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE; return i; }
 }
