@@ -7,7 +7,7 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* notifications */ pub notes: u32, /* the microphone is on (Tahap 4a): a dot nobody can miss */ pub mic: bool, /* the camera is on (Tahap 4b) */ pub cam: bool, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub struct Ui { pub bar: u8, /* clock, memory, battery of the computer as "percent charging" (Tahap 5) */ pub text: (String, String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* notifications */ pub notes: u32, /* the microphone is on (Tahap 4a): a dot nobody can miss */ pub mic: bool, /* the camera is on (Tahap 4b) */ pub cam: bool, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
 pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
 
 /// Refresh clock and memory readout; damages the bar when the text changed.
@@ -21,7 +21,9 @@ pub fn tick(vm: &mut Vm) {
     // the same number as in the title of the window, and beside it what the computer keeps of files as long as it has room
     let (own, files) = match vm.host.shown() { (0, _) => { let (r, p) = vm.host.rss_kb(); (if p != 0 { p } else { r }, 0) } s => s };
     let mb = |kb: u64| format!("{:.0} MB", kb as f64 / 1024.);
-    let mut t = (if vm.ext.fw.ui.noon { format!("{}:{:02}", (m / 60 + 11) % 12 + 1, m % 60) } else { format!("{:02}:{:02}", m / 60, m % 60) }, if own == 0 { String::new() } else if files < 4096 { mb(own) } else { format!("{} + cache {}", mb(own), mb(files)) });
+    // the battery of the computer, as the host told it (tinydroid.battery); nobody told: the old 80, not charging
+    let batt = vm.props.iter().find(|p| p.0 == "tinydroid.battery").map(|p| p.1.clone()).filter(|v| v.split(' ').next().and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n <= 100)).unwrap_or_else(|| "80 0 0".into());
+    let mut t = (if vm.ext.fw.ui.noon { format!("{}:{:02}", (m / 60 + 11) % 12 + 1, m % 60) } else { format!("{:02}:{:02}", m / 60, m % 60) }, if own == 0 { String::new() } else if files < 4096 { mb(own) } else { format!("{} + cache {}", mb(own), mb(files)) }, batt);
     // what others need for us is said, too, but it is not ours
     let web = super::web::memory(vm);
     if web != 0 { t.1 = format!("{} + web {:.0} MB", t.1, web as f64 / 1024.); }
@@ -61,7 +63,8 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         let c = if vm.ext.fw.ui.bar == 2 { 0xb300_0000 } else { 0xffff_ffff };
         let p = Paint { color: c, flags: F_AA, size: 13. * d, ..Default::default() };
         let base = h as f32 / 2. + 4.7 * d;
-        let (a, b) = vm.ext.fw.ui.text.clone();
+        let (a, b, batt) = vm.ext.fw.ui.text.clone();
+        let (pct, charging) = { let mut w = batt.split(' '); (w.next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(80.), w.next() == Some("1")) };
         let q: Vec<u16> = a.encode_utf16().collect();
         let run = super::text::shape(vm, &q, &p, None);
         // what is so wide and stands there, or on the other side
@@ -74,14 +77,30 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         if vm.ext.fw.ui.mic { let (x, y) = (side(72. * d, 8. * d), h as f32 / 2. - 4. * d); let mut o = Path::default(); o.oval(&Rect::new(x, y, x + 8. * d, y + 8. * d), true); r.path(&o, &Paint { color: 0xff34_c759, flags: F_AA, ..Default::default() }); }
         // the camera is on: the same dot in orange, beside the microphone's
         if vm.ext.fw.ui.cam { let (x, y) = (side(84. * d, 8. * d), h as f32 / 2. - 4. * d); let mut o = Path::default(); o.oval(&Rect::new(x, y, x + 8. * d, y + 8. * d), true); r.path(&o, &Paint { color: 0xffff_9500, flags: F_AA, ..Default::default() }); }
-        // battery outline and level
+        // battery outline, level and percent: the battery of the computer (Tahap 5)
         let (bx, by) = (side(w - 14. * d - 9. * d, 8. * d), h as f32 / 2. - 6.5 * d);
         let mut o = Path::default();
         o.rrect(&Rect::new(bx, by + 1.5 * d, bx + 8. * d, by + 13. * d), &[(1.4 * d, 1.4 * d); 4], true);
+        r.path(&o, &Paint { style: 1, width: 1.1 * d, ..p.clone() });
+        let mut o = Path::default();
         o.rect(&Rect::new(bx + 2.4 * d, by, bx + 5.6 * d, by + 1.5 * d), true);
-        r.path(&o, &p);
+        // how full it is, from below; paler while it charges, so the bolt stands out
+        let fh = 9.7 * d * (pct / 100.).clamp(0., 1.);
+        if fh > 0. { o.rect(&Rect::new(bx + 1.4 * d, by + 11.6 * d - fh, bx + 6.6 * d, by + 11.6 * d), true); }
+        r.path(&o, &Paint { color: if charging { c & 0xff_ffff | (c >> 24) * 45 / 100 << 24 } else { c }, ..p.clone() });
+        if charging {
+            let mut o = Path::default();
+            for (i, (x, y)) in [(4.6, 2.6), (2.6, 7.6), (4.1, 7.6), (3.4, 12.2), (6.2, 6.4), (4.7, 6.4)].iter().enumerate() { if i == 0 { o.move_to(bx + x * d, by + y * d); } else { o.line_to(bx + x * d, by + y * d); } }
+            o.close();
+            r.path(&o, &p);
+        }
+        // the percent, between the wifi fan and the battery
+        let p2 = Paint { size: 11.5 * d, ..p.clone() };
+        let q: Vec<u16> = format!("{pct:.0}%").encode_utf16().collect();
+        let prun = super::text::shape(vm, &q, &p2, None);
+        r.text(&prun, if back { bx + 12. * d } else { bx - 5. * d - prun.width }, base - 0.6 * d, &p2);
         // wifi fan
-        let (cx, cy) = (if back { bx + 22. * d } else { bx - 14. * d }, h as f32 / 2. + 5.5 * d);
+        let (cx, cy) = (if back { bx + 12. * d + prun.width + 14. * d } else { bx - 5. * d - prun.width - 14. * d }, h as f32 / 2. + 5.5 * d);
         let mut f = Path::default();
         f.move_to(cx, cy);
         f.arc(&Rect::new(cx - 11.5 * d, cy - 11.5 * d, cx + 11.5 * d, cy + 11.5 * d), 225., 90., false);

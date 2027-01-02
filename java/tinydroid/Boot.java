@@ -63,6 +63,7 @@ public final class Boot {
         Prefs.begin();
         Am.get();
         Wm.get().bars();
+        Nav.refresh();
         attach(0);
         Sync.begin();
         Looper.loop();

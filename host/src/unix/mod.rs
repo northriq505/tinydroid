@@ -118,6 +118,17 @@ pub fn map(p: &str) -> Result<&'static [u8], String> {
 pub fn again(args: &[String]) -> ! { use std::os::unix::process::CommandExt; one::keep(); let e = std::process::Command::new("/proc/self/exe").args(args).exec(); panic!("exec: {e}") }
 /// A game runs: this process may take more of the computer than others. Not without asking somebody here.
 pub fn game(_on: bool) {}
+/// The battery of this computer for the device (Tahap 5): percent, charging, plugged in. None: there is none.
+pub fn power() -> Option<(u8, bool, bool)> {
+    for e in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let at = |n: &str| std::fs::read_to_string(e.path().join(n)).map(|s| s.trim().to_string()).unwrap_or_default();
+        if at("type") != "Battery" { continue; }
+        let pct: u8 = at("capacity").parse().ok()?;
+        let st = at("status");
+        return Some((pct.min(100), st == "Charging", st != "Discharging"));
+    }
+    None
+}
 pub fn crowd() { sock::crowd(); }
 /// Keep a socket open over `again`.
 pub fn inherit(s: sock::Sock) { unsafe { libc::fcntl(s, libc::F_SETFD, 0); } }

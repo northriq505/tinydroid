@@ -258,6 +258,19 @@ pub fn battery() -> Option<bool> {
         if f(p.as_mut_ptr()) != 0 && p[0] == 0 { Some(p[3] != 0) } else { None }
     }
 }
+/// The battery of this computer for the device (Tahap 5): how full it is in percent, whether it charges, and whether the computer is plugged in. None: there is no battery, or Windows does not know how full it is.
+pub fn power() -> Option<(u8, bool, bool)> {
+    unsafe {
+        let f = GetProcAddress(GetModuleHandleW(wide("kernel32.dll").as_ptr()), c"GetSystemPowerStatus".as_ptr() as *const u8);
+        // SYSTEM_POWER_STATUS: ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag, ...
+        let mut p = [0u8; 12];
+        if f == 0 { return None; }
+        let f: unsafe extern "system" fn(*mut u8) -> i32 = std::mem::transmute(f);
+        // BatteryFlag 128: no battery; BatteryLifePercent 255: unknown
+        if f(p.as_mut_ptr()) == 0 || p[1] & 128 != 0 || p[2] > 100 { return None; }
+        Some((p[2], p[1] & 8 != 0, p[0] == 1))
+    }
+}
 /// What this computer is and how it is doing, for the log: how many pictures there are depends on that.
 pub fn computer() -> String {
     use std::fmt::Write;

@@ -158,6 +158,11 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         leaving = "";
         if (c.isEmpty()) return;
         String pkg = Pm.get().app.packageName;
+        // Tahap 5: the app that is left stands in recents, with a small picture of its last screen
+        if (!Pm.get().home() && (c.equals("home") || c.startsWith("open "))) {
+            Apps.App a = Apps.find(pkg);
+            if (a != null && !a.main.isEmpty()) { Recents.record(pkg, a.label, Boot.file, a.main); Recents.capture(pkg); }
+        }
         long[] m = Sys.memory();
         Apps.write(new java.io.File(Apps.DIR, Apps.key(Boot.file) + ".ram"), String.valueOf(m[1] != 0 ? m[1] : m[0]).getBytes());
         save(Apps.state(pkg));

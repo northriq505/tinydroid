@@ -37,6 +37,12 @@ public final class Prefs {
     public static void fps(int n) { android.os.SystemProperties.set("tinydroid.fps", ""); put("fps", "" + n); apply(); decide(); }
     /** From the host: its menu, its console */
     static void fps(String n) { fps(Integer.parseInt(n)); }
+    /** From the host (Tahap 5): the battery of the computer, "percent charging plugged"; "" when there is none. Misc.battery reads it. */
+    static void battery(String v) { android.os.SystemProperties.set("tinydroid.battery", v); }
+    /** Back, Home and Recents buttons over the bottom of apps (tinydroid.Nav). Off unless chosen: they cover the bottom of the app, and nothing moves up for them. The home screen has its own bar either way. */
+    public static boolean nav() { return get("nav", "0").equals("1"); }
+    public static void nav(boolean on) { put("nav", on ? "1" : null); Nav.refresh(); }
+
     /** Does the status bar say how many pictures there were? */
     public static boolean meter() { return get("meter", "0").equals("1"); }
     public static void meter(boolean on) { put("meter", on ? "1" : "0"); apply(); }

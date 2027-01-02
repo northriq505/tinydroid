@@ -4,28 +4,40 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.os.*;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.util.*;
 import tinydroid.Apps;
+import tinydroid.Recents;
 import tinydroid.Stats;
 import tinydroid.Sys;
 
 import static tinydroid.Sys.tr;
 
-/** The home screen: a clock, what the whole system costs, and the apps. */
+/** The home screen: a status bar, a clock, what the whole system costs, the apps, a dock and Back/Home/Recents (Tahap 5). */
 public class Home extends Activity {
     static final int LIMIT = 50;
     final Handler h = new Handler(Looper.getMainLooper());
     final List<Apps.App> apps = new ArrayList<>();
+    /** The apps the grid shows now: all of them, or those the search finds. */
+    final List<Apps.App> shown = new ArrayList<>();
     final Map<String, Bitmap> icons = new HashMap<>();
     int waiting, seen;
+    String query = "";
     Grid grid;
-    TextView clock, date, used;
+    TextView clock, date, used, statusClock, statusRight, clearSearch;
+    EditText search;
+    LinearLayout dock;
     Gauge gauge;
     int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -35,19 +47,32 @@ public class Home extends Activity {
         super.onCreate(b);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(new Clouds(getResources().getDisplayMetrics().density));
+        // the status bar of the home screen, below the one the compositor draws over every app
+        LinearLayout status = new LinearLayout(this);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(18), 0, dp(18), 0);
+        statusClock = text(14, Color.WHITE, "sans-serif-medium");
+        statusRight = text(13, 0xffdbe8ff, "sans-serif");
+        status.addView(statusClock);
+        status.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        status.addView(statusRight);
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(-1, dp(28)); stp.topMargin = dp(24);
+        root.addView(status, stp);
         // a device that lies has the clock beside the apps and not above them
         boolean lies = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        root.setOrientation(lies ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        root.setBackground(new Clouds(getResources().getDisplayMetrics().density));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(lies ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(dp(24), dp(60), dp(24), 0);
+        top.setPadding(dp(24), dp(lies ? 24 : 18), dp(24), 0);
         clock = text(68, Color.WHITE, "sans-serif-light");
         date = text(16, 0xffdbe8ff, "sans-serif");
         top.addView(clock);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.topMargin = dp(6);
         top.addView(date, lp);
-        root.addView(top, lies ? new LinearLayout.LayoutParams(dp(250), -1) : new LinearLayout.LayoutParams(-1, dp(236)));
+        body.addView(top, lies ? new LinearLayout.LayoutParams(dp(250), -1) : new LinearLayout.LayoutParams(-1, dp(168)));
 
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
@@ -56,7 +81,36 @@ public class Home extends Activity {
         float r = dp(26);
         g.setCornerRadii(lies ? new float[] { r, r, 0, 0, 0, 0, r, r } : new float[] { r, r, r, r, 0, 0, 0, 0 });
         sheet.setBackground(g);
-        sheet.setPadding(dp(12), dp(lies ? 34 : 18), dp(12), 0);
+        sheet.setPadding(dp(12), dp(lies ? 34 : 14), dp(12), 0);
+        // search: the grid shows only the apps whose name has what was typed
+        LinearLayout find = new LinearLayout(this);
+        find.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable fg = new GradientDrawable(); fg.setColor(0xffeef2f9); fg.setCornerRadius(dp(24));
+        find.setBackground(fg);
+        find.setPadding(dp(18), 0, dp(6), 0);
+        search = new EditText(this);
+        search.setHint(tr("Search apps"));
+        search.setTextSize(15);
+        search.setTextColor(0xff17233d);
+        search.setHintTextColor(0xff5b6b8a);
+        search.setBackground(null);
+        search.setSingleLine();
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) { query = s.toString().trim(); clearSearch.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE); filter(); }
+        });
+        find.addView(search, new LinearLayout.LayoutParams(0, dp(44), 1));
+        clearSearch = text(16, 0xff5b6b8a, "sans-serif");
+        clearSearch.setText("✕");
+        clearSearch.setPadding(dp(10), dp(8), dp(10), dp(8));
+        clearSearch.setContentDescription(tr("Clear search"));
+        clearSearch.setVisibility(View.GONE);
+        clearSearch.setOnClickListener(v -> search.setText(""));
+        find.addView(clearSearch);
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2); fp.setMargins(dp(4), 0, dp(4), dp(8));
+        sheet.addView(find, fp);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.BOTTOM);
         row.setPadding(dp(12), 0, dp(12), 0);
@@ -72,17 +126,70 @@ public class Home extends Activity {
         sheet.addView(gauge, gl);
         grid = new Grid(this);
         sheet.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(sheet, lies ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
+        body.addView(sheet, lies ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        // the dock: Files, Settings, Open APK, and the app that was opened last
+        dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setPadding(dp(10), dp(8), dp(10), dp(6));
+        root.addView(dock, new LinearLayout.LayoutParams(-1, -2));
+        // Back, Home, Recents. In apps this bar is a choice (Settings, tinydroid.Nav); here it is always there.
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(0xff10141c);
+        nav.addView(new NavBtn(0), new LinearLayout.LayoutParams(0, -1, 1));
+        nav.addView(new NavBtn(1), new LinearLayout.LayoutParams(0, -1, 1));
+        nav.addView(new NavBtn(2), new LinearLayout.LayoutParams(0, -1, 1));
+        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(48)));
         setContentView(root);
         reload();
     }
+    /** A triangle, a circle, a square: what Android draws there. kind: 0 back, 1 home, 2 recents. */
+    class NavBtn extends View {
+        final int kind;
+        final Paint p = new Paint(1);
+        NavBtn(int kind) {
+            super(Home.this);
+            this.kind = kind;
+            setContentDescription(kind == 0 ? tr("Back") : kind == 1 ? tr("Home") : tr("Recents"));
+            setOnClickListener(v -> {
+                if (kind == 0) { if (!query.isEmpty()) search.setText(""); }
+                else if (kind == 1) { search.setText(""); grid.scrollTo(0, 0); }
+                else Recents.show();
+            });
+        }
+        @Override protected void onDraw(Canvas c) {
+            float x = getWidth() / 2f, y = getHeight() / 2f, k = dp(9);
+            p.setColor(Color.WHITE);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1.8f));
+            p.setStrokeJoin(Paint.Join.ROUND);
+            Path o = new Path();
+            if (kind == 0) { o.moveTo(x + k * .7f, y - k); o.lineTo(x - k * .8f, y); o.lineTo(x + k * .7f, y + k); o.close(); }
+            else if (kind == 1) o.addCircle(x, y, k * .85f, Path.Direction.CW);
+            else o.addRoundRect(x - k * .8f, y - k * .8f, x + k * .8f, y + k * .8f, dp(2), dp(2), Path.Direction.CW);
+            c.drawPath(o, p);
+        }
+    }
 
-    @Override protected void onResume() { super.onResume(); h.post(tick); h.post(meter); h.postDelayed(stats, Stats.ask() ? 200 : 1500); }
+    @Override protected void onResume() { super.onResume(); h.post(tick); h.post(meter); fillDock(); h.postDelayed(stats, Stats.ask() ? 200 : 1500); }
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); h.removeCallbacks(meter); h.removeCallbacks(stats); }
-    @Override public void onBackPressed() { }
+    @Override public void onBackPressed() { if (!query.isEmpty()) search.setText(""); }
 
+    /** The small clock, the Wi-Fi and the battery of the computer, as the device is told them. */
+    void status() {
+        String t = android.text.format.DateFormat.getTimeFormat(this).format(new Date()).replaceAll("[^\\p{Nd}:.]+", "");
+        statusClock.setText(t);
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+        boolean wifi = ni != null && ni.isConnected();
+        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level = b == null ? 80 : b.getIntExtra("level", 80), st = b == null ? 3 : b.getIntExtra("status", 3), plugged = b == null ? 0 : b.getIntExtra("plugged", 0);
+        statusRight.setText((wifi ? tr("Wi-Fi") : tr("No Wi-Fi")) + "    " + level + "%" + (st == 2 ? " " + tr("charging") : plugged != 0 ? " " + tr("plugged in") : ""));
+    }
     final Runnable tick = new Runnable() { public void run() {
         Date d = new Date();
+        status();
         // without the part of the day, which is plain to see
         clock.setText(android.text.format.DateFormat.getTimeFormat(Home.this).format(d).replaceAll("[^\\p{Nd}:.]+", ""));
         Locale l = getResources().getConfiguration().getLocales().get(0);
@@ -90,6 +197,7 @@ public class Home extends Activity {
         h.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000 + 20);
     } };
     final Runnable meter = new Runnable() { int last = -1; public void run() {
+        status();
         if (seen != Apps.turn && waiting == 0) reload();
         long[] m = Sys.memory();
         int mb = Math.round((m[1] != 0 ? m[1] : m[0]) / 1024f);
@@ -121,9 +229,10 @@ public class Home extends Activity {
         apps.sort((x, y) -> x.label.compareToIgnoreCase(y.label));
         final List<String> w = Apps.fresh();
         waiting = w.size();
-        grid.fill();
+        filter();
+        fillDock();
         if (w.isEmpty()) { names(); return; }
-        new Thread(() -> { Apps.App a = Apps.add(w.get(0)); h.post(a == null && new java.io.File(w.get(0)).exists() ? () -> { Toast.makeText(this, tr("This APK can't be read"), 1).show(); waiting = 0; grid.fill(); } : this::reload); }, "installer").start();
+        new Thread(() -> { Apps.App a = Apps.add(w.get(0)); h.post(a == null && new java.io.File(w.get(0)).exists() ? () -> { Toast.makeText(this, tr("This APK can't be read"), 1).show(); waiting = 0; filter(); } : this::reload); }, "installer").start();
     }
     private static String asked;
     /** What apps are called in the language that the device speaks now: they are asked once more, one after the other, and keep their old names until then. */
@@ -134,7 +243,82 @@ public class Home extends Activity {
         asked = Apps.tongues();
         new Thread(() -> { for (String f : l) Apps.add(f); h.post(this::reload); }, "names").start();
     }
-    void open(Apps.App a) { startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main)); }
+    void open(Apps.App a) { Recents.record(a.pkg, a.label, a.file, a.main); startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main)); }
+    /** What the grid shows for the search as it stands; no search, everything. */
+    void filter() {
+        shown.clear();
+        String q = query.toLowerCase(Locale.ROOT);
+        for (Apps.App a : apps) if (q.isEmpty() || a.label.toLowerCase(Locale.ROOT).contains(q)) shown.add(a);
+        if (grid != null) grid.fill();
+    }
+    /** Files, Settings and Open APK stand in the dock always; the app opened last joins them. */
+    void fillDock() {
+        if (dock == null) return;
+        dock.removeAllViews();
+        for (Apps.App a : apps) if (a.file.equals("/files")) dock.addView(dockItem(a.label, dockIcon(0), () -> open(a), null), new LinearLayout.LayoutParams(0, -2, 1));
+        for (Apps.App a : apps) if (a.file.equals("/settings")) dock.addView(dockItem(a.label, dockIcon(1), () -> open(a), null), new LinearLayout.LayoutParams(0, -2, 1));
+        dock.addView(dockItem(tr("Open APK"), dockIcon(2), () -> Sys.host("pick"), null), new LinearLayout.LayoutParams(0, -2, 1));
+        for (Recents.Entry e : Recents.list()) {
+            if (e.pkg.equals(getPackageName())) continue;
+            Apps.App found = null;
+            for (Apps.App a : apps) if (a.pkg.equals(e.pkg) && !own(a)) found = a;
+            if (found == null) continue;
+            Apps.App a = found;
+            Bitmap b = icons.get(a.pkg);
+            if (b == null) { b = a.icon(); if (b != null) icons.put(a.pkg, b); }
+            dock.addView(dockItem(a.label, b == null ? dockIcon(3) : b, () -> open(a), () -> menu(a)), new LinearLayout.LayoutParams(0, -2, 1));
+            break;
+        }
+    }
+    View dockItem(String label, Bitmap icon, Runnable tap, Runnable hold) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(icon);
+        v.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView t = text(11, Color.WHITE, "sans-serif");
+        t.setText(label);
+        t.setSingleLine();
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2); tp.topMargin = dp(3);
+        v.addView(t, tp);
+        v.setOnClickListener(x -> tap.run());
+        if (hold != null) v.setOnLongClickListener(x -> { hold.run(); return true; });
+        return v;
+    }
+    /** The dock's own pictures, in the colours of the grid: 0 folder, 1 sliders, 2 plus, 3 plain. */
+    Bitmap dockIcon(int kind) {
+        int z = dp(56);
+        Bitmap b = Bitmap.createBitmap(z, z, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(1);
+        RectF dst = new RectF(0, 0, z, z);
+        if (kind == 2) {
+            p.setColor(0xffe4edfc); c.drawRoundRect(dst, dp(16), dp(16), p);
+            p.setColor(0xff1f57c3);
+            float q = dp(2.2f) / 2f, k = dp(11), cx = z / 2f, cy = z / 2f;
+            c.drawRoundRect(cx - k, cy - q, cx + k, cy + q, q, q, p);
+            c.drawRoundRect(cx - q, cy - k, cx + q, cy + k, q, q, p);
+            return b;
+        }
+        p.setColor(kind == 3 ? 0xffd5e3fb : 0xff0b2a6f);
+        c.drawRoundRect(dst, dp(15), dp(15), p);
+        if (kind == 0) {
+            p.setColor(0xff5a91e4); c.drawRoundRect(z * .22f, z * .27f, z * .52f, z * .5f, z * .05f, z * .05f, p);
+            p.setColor(0xffe9f2ff); c.drawRoundRect(z * .22f, z * .35f, z * .78f, z * .72f, z * .06f, z * .06f, p);
+        } else if (kind == 1) {
+            float hh = z * .035f;
+            float[] at = { .62f, .38f, .55f };
+            for (int i = 0; i < 3; i++) {
+                float v = z * (.3f + .2f * i), k = z * at[i];
+                p.setColor(0xff5a91e4); c.drawRoundRect(z * .22f, v - hh, z * .78f, v + hh, hh, hh, p);
+                p.setColor(0xffe9f2ff); c.drawCircle(k, v, z * .075f, p);
+            }
+        }
+        return b;
+    }
     static boolean own(Apps.App a) { return a.file.equals("/files") || a.file.equals("/settings"); }
     void menu(Apps.App a) {
         if (own(a)) { open(a); return; }
@@ -222,11 +406,11 @@ public class Home extends Activity {
         final Paint p = new Paint(3), t = new Paint(1), s = new Paint(1);
         final Rect src = new Rect(); final RectF dst = new RectF();
         final int H = dp(100); int down = -1;
-        final Runnable hold = new Runnable() { public void run() { if (down >= 0 && down < apps.size()) { int k = down; down = -1; invalidate(); menu(apps.get(k)); } } };
+        final Runnable hold = new Runnable() { public void run() { if (down >= 0 && down < shown.size()) { int k = down; down = -1; invalidate(); menu(shown.get(k)); } } };
         Cells(Context x) { super(x); t.setTextSize(dp(12.5f)); t.setColor(0xff17233d); t.setTextAlign(Paint.Align.CENTER); s.setTextSize(dp(11)); s.setColor(0xff5b6b8a); s.setTextAlign(Paint.Align.CENTER); setContentDescription(tr("Apps")); }
         /** The first one is on the right where one reads from there. */
         private boolean back() { return getLayoutDirection() == LAYOUT_DIRECTION_RTL; }
-        int count() { return apps.size() + waiting + 1; }
+        int count() { return shown.size() + (query.isEmpty() ? waiting + 1 : 0); }
         @Override protected void onMeasure(int w, int hh) { setMeasuredDimension(MeasureSpec.getSize(w), (count() + 3) / 4 * H + dp(8)); }
         @Override protected void onDraw(Canvas c) {
             int w = getWidth() / 4, i56 = dp(56);
@@ -235,8 +419,8 @@ public class Home extends Activity {
                 dst.set(cx - i56 / 2f, top, cx + i56 / 2f, top + i56);
                 if (i == down) { p.setColor(0x14000000); c.drawRoundRect(x + dp(2), y + dp(2), x + w - dp(2), y + H - dp(4), dp(14), dp(14), p); }
                 String n, m = "";
-                if (i < apps.size()) {
-                    Apps.App a = apps.get(i);
+                if (i < shown.size()) {
+                    Apps.App a = shown.get(i);
                     n = a.label;
                     int r = a.ram();
                     if (r > 0) m = Math.round(r / 1024f) + " MB";
@@ -282,7 +466,7 @@ public class Home extends Activity {
             int i = (int) (e.getY() / H) * 4 + Math.min(3, (int) ((back() ? getWidth() - 1 - e.getX() : e.getX()) * 4 / getWidth()));
             switch (e.getAction()) {
                 case MotionEvent.ACTION_DOWN: down = i < count() ? i : -1; h.postDelayed(hold, ViewConfiguration.getLongPressTimeout()); invalidate(); return true;
-                case MotionEvent.ACTION_UP: h.removeCallbacks(hold); if (down == i && i >= 0) { if (i < apps.size()) open(apps.get(i)); else if (i == count() - 1) Sys.host("pick"); } down = -1; invalidate(); return true;
+                case MotionEvent.ACTION_UP: h.removeCallbacks(hold); if (down == i && i >= 0) { if (i < shown.size()) open(shown.get(i)); else if (query.isEmpty() && i == count() - 1) Sys.host("pick"); } down = -1; invalidate(); return true;
                 case MotionEvent.ACTION_CANCEL: h.removeCallbacks(hold); down = -1; invalidate(); return true;
             }
             return true;

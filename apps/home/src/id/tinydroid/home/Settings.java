@@ -71,6 +71,8 @@ public class Settings extends Activity {
         row(l, tr("Language and time"), tr("Language, region, time zone and clock. Until you choose something, they are the same as on this computer."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.Place")));
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));
+        section(l, tr("Navigation bar"));
+        row(l, tr("Show in apps"), tr("Back, Home and Recents buttons over the bottom of apps. The home screen has them either way. They cover the bottom of the app, so they stay away in landscape, in games, in full screen and while you type."), false, Prefs::nav, () -> Prefs.nav(!Prefs.nav()));
         if (Stats.can()) {
             section(l, tr("Statistics"));
             row(l, tr("Send statistics"), tr("Once a day: a random ID, the version, Windows or Linux, the most RAM used, frames per second and the number of crashes. No names of apps, accounts or files."), false, Stats::on, () -> Stats.on(!Stats.on()));

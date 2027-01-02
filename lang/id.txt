@@ -1229,3 +1229,50 @@ Gamepad terhubung.
 
 Gamepad disconnected.
 Gamepad terputus.
+
+# ---- Tahap 5: phone shell ----
+
+just now
+baru saja
+
+{0} min ago
+{0} mnt lalu
+
+{0} h ago
+{0} jam lalu
+
+Recents
+Terbaru
+
+No recent apps yet. Apps you open will stand here.
+Belum ada aplikasi terbaru. Aplikasi yang dibuka akan muncul di sini.
+
+Remove from recents
+Hapus dari terbaru
+
+Search apps
+Cari aplikasi
+
+Clear search
+Hapus pencarian
+
+Wi-Fi
+Wi-Fi
+
+No Wi-Fi
+Tidak ada Wi-Fi
+
+charging
+mengisi daya
+
+plugged in
+terhubung ke daya
+
+Navigation bar
+Bilah navigasi
+
+Show in apps
+Tampilkan di aplikasi
+
+Back, Home and Recents buttons over the bottom of apps. The home screen has them either way. They cover the bottom of the app, so they stay away in landscape, in games, in full screen and while you type.
+Tombol Kembali, Beranda, dan Terbaru di bagian bawah aplikasi. Layar beranda selalu memilikinya. Tombol ini menutupi bagian bawah aplikasi, jadi tidak muncul saat lanskap, bermain game, layar penuh, dan saat mengetik.

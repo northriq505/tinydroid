@@ -25,6 +25,17 @@ import static tinydroid.Sys.tr;
 /** Small services; everything not written here answers with a default. */
 public final class Misc {
     static boolean online() { return SystemProperties.getBoolean("tinydroid.net", true); }
+    /** The battery of the computer (Tahap 5, host/src/main.rs): {percent, charging, plugged in}, the last two 0 or 1. A computer without a battery, or one that does not say: 80, not charging, not plugged in, as it always was. */
+    static int[] battery() {
+        try {
+            String[] w = SystemProperties.get("tinydroid.battery", "").trim().split(" ");
+            int pct = Integer.parseInt(w[0]);
+            if (pct >= 0 && pct <= 100) return new int[] { pct, w.length > 1 && w[1].equals("1") ? 1 : 0, w.length > 2 && w[2].equals("1") ? 1 : 0 };
+        } catch (RuntimeException e) { }
+        return new int[] { 80, 0, 0 };
+    }
+    /** BatteryManager.BATTERY_STATUS_* for what battery() says. */
+    static int batteryStatus(int[] b) { return b[1] == 1 ? BatteryManager.BATTERY_STATUS_CHARGING : b[2] == 1 ? b[0] >= 100 ? BatteryManager.BATTERY_STATUS_FULL : BatteryManager.BATTERY_STATUS_NOT_CHARGING : BatteryManager.BATTERY_STATUS_DISCHARGING; }
 
     public abstract static class Display extends IDisplayManager.Stub {
         private static final List<IDisplayManagerCallback> ears = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -393,7 +404,7 @@ public final class Misc {
         }
     }
     public abstract static class Batt extends IBatteryPropertiesRegistrar.Stub {
-        public int getProperty(int id, BatteryProperty p) { p.setLong(id == BatteryManager.BATTERY_PROPERTY_CAPACITY ? 80 : id == BatteryManager.BATTERY_PROPERTY_STATUS ? BatteryManager.BATTERY_STATUS_DISCHARGING : 0); return 0; }
+        public int getProperty(int id, BatteryProperty p) { int[] b = battery(); p.setLong(id == BatteryManager.BATTERY_PROPERTY_CAPACITY ? b[0] : id == BatteryManager.BATTERY_PROPERTY_STATUS ? batteryStatus(b) : 0); return 0; }
     }
     public abstract static class Idle extends IDeviceIdleController.Stub {
         public boolean isPowerSaveWhitelistApp(String p) { return Prefs.stays(p); }
